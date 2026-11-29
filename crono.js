@@ -28,18 +28,18 @@ function _clTargetAtleta(a, oggi) {
   try {
     const sd = (typeof seduteDelGiorno === "function") ? (seduteDelGiorno(oggi, false, a) || []) : [];
     const s = sd.find(x => x.tipo === "pista"); if (!s) return { label: "", distanza: 0 };
-    const parts = []; let dist = 0;
+    const parts = []; let dist = 0, nrip = 0;
     for (const e of (s.elementi || [])) {
       if (e.bici) parts.push("🚴 bici");
       else if (e.fk) parts.push("fartlek");
       else if (e.seg) parts.push("segment");
-      else if (Number(e.distanza) > 0 && Number(e.ripetute) > 0) { parts.push(e.ripetute + "×" + e.distanza + "m"); if (!dist) dist = Number(e.distanza); }
+      else if (Number(e.distanza) > 0 && Number(e.ripetute) > 0) { parts.push(e.ripetute + "×" + e.distanza + "m"); if (!dist) { dist = Number(e.distanza); nrip = Number(e.ripetute); } }
       else if (Number(e.min) > 0) parts.push(e.min + "′");
       else if ((e.contenuto || "").trim()) parts.push(e.contenuto.trim());
       if (parts.length >= 2) break;
     }
-    return { label: parts.join(" · "), distanza: dist };
-  } catch (e) { return { label: "", distanza: 0 }; }
+    return { label: parts.join(" · "), distanza: dist, nrip: nrip };
+  } catch (e) { return { label: "", distanza: 0, nrip: 0 }; }
 }
 
 // ---- avvio dalla schermata "Oggi" ----
@@ -65,11 +65,11 @@ function avviaCronoLive() {
   const presenti = {};
   lista.forEach(a => { let has = false; try { has = ((typeof seduteDelGiorno === "function") ? (seduteDelGiorno(oggi, false, a) || []) : []).length > 0; } catch (e) { } if (has) presenti[a.id] = true; });
   if (!Object.keys(presenti).length) lista.forEach(a => { presenti[a.id] = true; });
-  const atl = {}, lavoroAtl = {}, distAtl = {};
-  lista.forEach(a => { atl[a.id] = { running: false, runStart: null, recStart: null, tempi: [] }; const tg = _clTargetAtleta(a, oggi); lavoroAtl[a.id] = tg.label; distAtl[a.id] = tg.distanza; });
+  const atl = {}, lavoroAtl = {}, distAtl = {}, nripAtl = {};
+  lista.forEach(a => { atl[a.id] = { running: false, runStart: null, recStart: null, tempi: [] }; const tg = _clTargetAtleta(a, oggi); lavoroAtl[a.id] = tg.label; distAtl[a.id] = tg.distanza; nripAtl[a.id] = tg.nrip; });
   // scelta di default: la prima riga con distanza (il "corpo" di ripetute), altrimenti la prima
   let sel = opzioni.findIndex(o => o.distanza > 0); if (sel < 0) sel = opzioni.length ? 0 : -1;
-  S.cronoLive = { gruppo: g, data: oggi, lista: lista.map(a => a.id), opzioni, sel, custom: "", presenti, lavoroAtl, distAtl, selRip: {}, modo: null, repStart: null, nRep: 0, rip: 1, atl, setup: true };
+  S.cronoLive = { gruppo: g, data: oggi, lista: lista.map(a => a.id), opzioni, sel, custom: "", presenti, lavoroAtl, distAtl, nripAtl, selRip: {}, modo: null, repStart: null, nRep: 0, rip: 1, atl, setup: true };
   disegna(); window.scrollTo(0, 0);
 }
 function chiudiCronoLive() {
@@ -119,18 +119,22 @@ function _clTick() {
 function cronoGo() {               // crono grande: parte/riparte TUTTI i presenti sulla stessa ripetuta
   const C = S.cronoLive; if (!C) return;
   C.rip = C.rip || 1;
+  // non riparte chi ha già concluso l'ultima ripetuta: per lui il crono è fermo
+  const avviabili = (C.lista || []).filter(id => C.presenti[id] && !_clAtlFinito(id));
+  if (!avviabili.length) { if (typeof alert === "function") alert("Tutti gli atleti presenti hanno concluso le ripetute previste."); return; }
   // se la ripetuta corrente ha già dei tempi, premendo di nuovo stai iniziando QUELLA DOPO
-  const curHaTempi = (C.lista || []).some(id => C.presenti[id] && (C.atl[id].tempi || []).some(x => (x && x.rip) === C.rip));
+  const curHaTempi = avviabili.some(id => (C.atl[id].tempi || []).some(x => (x && x.rip) === C.rip));
   if (C.repStart != null && curHaTempi) C.rip = C.rip + 1;
   const now = _clNow();
   C.repStart = now; C.nRep = (C.nRep || 0) + 1; C.setup = false;
-  (C.lista || []).forEach(id => { if (C.presenti[id]) { const st = C.atl[id]; st.running = true; st.runStart = now; st.recStart = null; } });
+  avviabili.forEach(id => { const st = C.atl[id]; st.running = true; st.runStart = now; st.recStart = null; });
   disegna();
 }
 // crono del SINGOLO atleta: fa (ri)partire solo il suo tempo, indipendente dagli altri
 function cronoViaUno(id) {
   const C = S.cronoLive; if (!C) return;
   const st = C.atl[id]; if (!st) return;
+  if (_clAtlFinito(id)) { if (typeof alert === "function") alert("Ha già concluso l'ultima ripetuta prevista."); return; }   // crono fermo per chi ha finito
   C.rip = C.rip || 1; C.presenti[id] = true; C.setup = false;
   st.running = true; st.runStart = _clNow(); st.recStart = null;
   if (C.repStart == null) C.repStart = st.runStart;   // così il crono grande mostra comunque qualcosa
@@ -173,6 +177,22 @@ function _clSelDist() {
   if (C.sel >= 0 && C.opzioni[C.sel]) return Number(C.opzioni[C.sel].distanza) || 0;
   const m = String(C.custom || "").match(/(\d+)\s*m\b/i);   // dal testo a mano: "5 × 1000 m" → 1000
   return m ? Number(m[1]) : 0;
+}
+// numero MASSIMO di ripetute per l'atleta (dal lavoro selezionato o dal suo lavoro se diverso). 0 = nessun limite noto.
+function _clMaxRip(id) {
+  const C = S.cronoLive; if (!C) return 0;
+  const selN = (C.sel >= 0 && C.opzioni[C.sel]) ? Number(C.opzioni[C.sel].nrip) || 0 : 0;
+  const perN = (C.nripAtl && C.nripAtl[id]) ? Number(C.nripAtl[id]) || 0 : 0;
+  const selD = _clSelDist(), atlD = (C.distAtl && C.distAtl[id]) ? Number(C.distAtl[id]) : 0;
+  if (perN && atlD && selD && atlD !== selD) return perN;   // atleta con lavoro proprio diverso → il suo numero
+  return selN || perN || 0;
+}
+// l'atleta ha CONCLUSO l'ultima ripetuta? (non deve più ripartire: il crono per lui si ferma)
+function _clAtlFinito(id) {
+  const C = S.cronoLive; if (!C) return false;
+  const max = _clMaxRip(id); if (!(max > 0)) return false;
+  const st = C.atl[id]; if (!st) return false;
+  return (st.tempi || []).length >= max || (st.tempi || []).some(x => (x && (x.rip || 0)) >= max);
 }
 // numero della ripetuta che stai cronometrando ORA (modo ripetute): si imposta a mano e avanza da solo
 function cronoRipSet(n) { const C = S.cronoLive; if (C) { C.rip = Math.max(1, Number(n) || 1); disegna(); } }
@@ -223,7 +243,7 @@ function cronoOrdinaAlfabetico() {
 function cronoSelRip(id) { const C = S.cronoLive; if (!C) return; C.selRip = C.selRip || {}; if (C.selRip[id]) delete C.selRip[id]; else C.selRip[id] = true; disegna(); }
 function cronoViaSelezionati() {
   const C = S.cronoLive; if (!C) return; C.selRip = C.selRip || {};
-  const sel = (C.lista || []).filter(id => C.selRip[id] && C.presenti[id]);
+  const sel = (C.lista || []).filter(id => C.selRip[id] && C.presenti[id] && !_clAtlFinito(id));
   if (!sel.length) return;
   C.rip = C.rip || 1;
   const curHaTempi = sel.some(id => (C.atl[id].tempi || []).some(x => (x && x.rip) === C.rip));
@@ -464,15 +484,20 @@ function vistaCronoLive() {
     const st = C.atl[id];
     const _ult = st.tempi.length ? st.tempi[st.tempi.length - 1] : null;
     const tDisp = st.running ? "0:00.00" : (_ult != null ? _clFmt((_ult.t != null ? _ult.t : _ult) * 1000) : "–");
-    const stato = st.running ? "s-run" : (st.recStart ? "s-rec" : "");
+    const finito = _clAtlFinito(id);
+    const maxR = _clMaxRip(id);
+    const stato = st.running ? "s-run" : (finito ? "s-done" : (st.recStart ? "s-rec" : ""));
     const sel = (C.selRip && C.selRip[id]) ? "s-sel" : "";
     const azione = st.running
       ? `<button class="cl-stop cl-stopc" onclick="cronoStop('${id}')">STOP</button>`
-      : `<button class="cl-via1 cl-via1c" onclick="cronoViaUno('${id}')" title="fai partire solo lui">▶</button>`;
+      : (finito
+        ? `<span class="cl-done" title="ha concluso tutte le ripetute">✓</span>`
+        : `<button class="cl-via1 cl-via1c" onclick="cronoViaUno('${id}')" title="fai partire solo lui">▶</button>`);
     const undo = (!st.running && st.tempi.length) ? `<button class="cl-undo-c" onclick="cronoAnnullaUltimo('${id}')" title="annulla l'ultimo tempo">↶</button>` : "";
+    const cont = st.tempi.length ? `<span class="cl-rowc-n-rip">·${st.tempi.length}${maxR ? "/" + maxR : ""}</span>` : "";
     return `<div class="cl-rowc ${stato} ${sel}">
-      <input type="checkbox" class="cl-selck" ${(C.selRip && C.selRip[id]) ? "checked" : ""} onclick="cronoSelRip('${id}')" title="seleziona per partire insieme">
-      <span class="cl-rowc-n">${_clEsc(nomeDi(id))}${st.tempi.length ? `<span class="cl-rowc-n-rip">·${st.tempi.length}</span>` : ""}</span>
+      <input type="checkbox" class="cl-selck" ${(C.selRip && C.selRip[id]) ? "checked" : ""} ${finito ? "disabled" : ""} onclick="cronoSelRip('${id}')" title="seleziona per partire insieme">
+      <span class="cl-rowc-n">${_clEsc(nomeDi(id))}${cont}</span>
       <span class="cl-rec" id="cl-r-${id}"></span>
       <span class="cl-t" id="cl-t-${id}">${tDisp}</span>
       ${undo}${azione}
