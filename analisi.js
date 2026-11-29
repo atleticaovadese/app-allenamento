@@ -939,6 +939,182 @@ function vistaAndamentoPalestra() {
       </div>`}`;
 }
 
+// ============================================================================
+//  RECAP PALESTRA — atleta + esercizio: carichi, velocità VBT, stima 1RM e potenza,
+//  con spiegazione e "sta migliorando?" per ogni dimensione. Si basa su DEMO.vbtLog.
+// ============================================================================
+let recapPalState = { atletaRif: "", esercizio: "" };
+function setRecapPalAtleta(id) { recapPalState.atletaRif = id; recapPalState.esercizio = ""; disegna(); }
+function setRecapPalEs(e) { recapPalState.esercizio = e; disegna(); }
+
+function _rpWin(arr) {   // divide una serie (ordinata nel tempo) in finestra INIZIALE e RECENTE
+  const n = arr.length; if (!n) return { early: [], recent: [] };
+  if (n < 6) return { early: [arr[0]], recent: [arr[n - 1]] };
+  const k = Math.ceil(n / 3);
+  return { early: arr.slice(0, k), recent: arr.slice(n - k) };
+}
+function _rpAvg(a) { const v = (a || []).filter(x => x != null && !isNaN(x)); return v.length ? v.reduce((p, c) => p + Number(c), 0) / v.length : null; }
+function _rpVerdict(early, recent, soglia) {   // soglia = % oltre cui si considera un vero cambiamento
+  if (early == null || recent == null) return { dir: "na" };
+  const d = recent - early, pct = early !== 0 ? d / Math.abs(early) * 100 : (d > 0 ? 100 : 0);
+  const s = soglia != null ? soglia : 3;
+  return { dir: pct > s ? "up" : (pct < -s ? "down" : "flat"), delta: d, pct: pct };
+}
+function _recapMvt(es) {   // velocità all'1RM (MVT) per l'esercizio, dalla tabella note; default 0.30
+  const e = String(es || "").toLowerCase();
+  const hit = LIFTS_1RM.find(l => e === l[0].toLowerCase() || e.indexOf(l[0].toLowerCase()) >= 0 || l[0].toLowerCase().indexOf(e) >= 0);
+  return hit ? hit[1] : 0.30;
+}
+function _recap1RM(points, mvt) {   // 1RM dalla retta carico-velocità (serve velocità che CALA col carico)
+  const pts = (points || []).filter(p => p && p.x > 0 && p.y > 0);
+  const xs = [...new Set(pts.map(p => p.x))];
+  if (pts.length < 2 || xs.length < 2) return null;
+  const reg = regressione(pts); if (!reg || !(reg.slope < 0)) return null;
+  const rm = (mvt - reg.intercept) / reg.slope;
+  return (rm > 0 && isFinite(rm)) ? { rm: rm, reg: reg } : null;
+}
+function _recapPal(aid, es) {
+  const voci = palLogVoci(aid, es);   // ordinate per data crescente
+  const kgDi = v => (v.peso != null ? Number(v.peso) : (v.carico != null ? Number(v.carico) : null));
+  const vP = voci.filter(v => kgDi(v) != null);
+  const vV = voci.filter(v => v.vbtEseguita != null);
+  const vPV = voci.filter(v => kgDi(v) != null && v.vbtEseguita != null);
+  const fdata = d => (typeof fmtDataAnno === "function" ? fmtDataAnno(d) : d);
+  // --- carichi ---
+  const pesi = vP.map(kgDi);
+  const wP = _rpWin(pesi), caricoVer = _rpVerdict(_rpAvg(wP.early), _rpAvg(wP.recent), 2);
+  const pesoMax = pesi.length ? Math.max(...pesi) : null, pesoUlt = pesi.length ? pesi[pesi.length - 1] : null, pesoPrimo = pesi.length ? pesi[0] : null;
+  // --- velocità a pari carico ---
+  const freq = {}; vV.forEach(v => { const k = kgDi(v); if (k != null) freq[k] = (freq[k] || 0) + 1; });
+  let refLoad = null, best = 0; Object.keys(freq).forEach(k => { if (freq[k] > best && freq[k] >= 2) { best = freq[k]; refLoad = Number(k); } });
+  let velVer = { dir: "na" }, velSerie = null, velRefFirst = null, velRefLast = null;
+  if (refLoad != null) {
+    const at = vV.filter(v => kgDi(v) === refLoad);
+    const vals = at.map(v => v.vbtEseguita), w = _rpWin(vals);
+    velVer = _rpVerdict(_rpAvg(w.early), _rpAvg(w.recent), 1.5);
+    velRefFirst = vals[0]; velRefLast = vals[vals.length - 1];
+    velSerie = at.map(v => ({ label: fdata(v.data), val: v.vbtEseguita }));
+  }
+  const vbtUlt = vV.length ? vV[vV.length - 1].vbtEseguita : null;
+  // --- potenza (kg × 9,81 × m/s = W) ---
+  const powAll = vPV.map(v => ({ data: v.data, peso: kgDi(v), val: kgDi(v) * 9.81 * v.vbtEseguita }));
+  const powVals = powAll.map(p => p.val), wPow = _rpWin(powVals);
+  const powVer = _rpVerdict(_rpAvg(wPow.early), _rpAvg(wPow.recent), 3);
+  const powMax = powVals.length ? Math.max(...powVals) : null, powUlt = powVals.length ? powVals[powVals.length - 1] : null;
+  const powSerie = powAll.map(p => ({ label: fdata(p.data), val: Math.round(p.val) }));
+  // --- stima 1RM (da velocità) attuale + andamento ---
+  const mvt = _recapMvt(es);
+  const pts = vPV.map(v => ({ x: kgDi(v), y: v.vbtEseguita }));
+  const wPts = _rpWin(pts);
+  const rmAll = _recap1RM(pts, mvt), rmEarly = _recap1RM(wPts.early, mvt), rmRecent = _recap1RM(wPts.recent, mvt) || rmAll;
+  let rmVer = { dir: "na" };
+  if (rmEarly && rmRecent) rmVer = _rpVerdict(rmEarly.rm, rmRecent.rm, 2);
+  // --- massimale REGISTRATO (scheda) ---
+  const a = DEMO.atleti.find(x => x.id === aid);
+  const massEs = ((a && a.scheda && a.scheda.massimali) || []).filter(m => { const n1 = String(m[0]).toLowerCase(), n2 = String(es).toLowerCase(); return n1 === n2 || n1.indexOf(n2) >= 0 || n2.indexOf(n1) >= 0; });
+  const massSorted = massEs.slice().sort((x, y) => String(x[2] || "") < String(y[2] || "") ? -1 : 1);
+  const massUlt = massSorted.length ? massSorted[massSorted.length - 1] : null, massPrimo = massSorted.length ? massSorted[0] : null;
+  let massVer = { dir: "na" };
+  if (massSorted.length > 1) massVer = _rpVerdict(Number(massPrimo[1]), Number(massUlt[1]), 2);
+  // --- stima da ripetizioni (Epley) come riserva se manca la retta V-carico ---
+  let repEst = null;
+  if (!rmRecent && vP.length) { const hv = vP.slice().sort((x, y) => (kgDi(y) || 0) - (kgDi(x) || 0))[0]; const rep = Number(hv.rep) || 0; if (rep > 0 && rep <= 12) repEst = Math.round(kgDi(hv) * (1 + rep / 30)); }
+  return { n: voci.length, voci, kgDi, caricoVer, pesoMax, pesoUlt, pesoPrimo,
+    refLoad, velVer, velRefFirst, velRefLast, velSerie, vbtUlt,
+    powVer, powMax, powUlt, powSerie,
+    mvt, rmAll, rmRecent, rmEarly, rmVer, massUlt, massPrimo, massVer, repEst };
+}
+function _rpBadge(ver) {
+  if (!ver || ver.dir === "na") return `<span class="rp-b rp-na">dati insufficienti</span>`;
+  if (ver.dir === "up") return `<span class="rp-b rp-up">↑ migliora</span>`;
+  if (ver.dir === "down") return `<span class="rp-b rp-down">↓ in calo</span>`;
+  return `<span class="rp-b rp-flat">→ stabile</span>`;
+}
+function _rpPct(ver) { return (ver && ver.pct != null && ver.dir !== "na") ? (ver.pct >= 0 ? "+" : "") + ver.pct.toFixed(0) + "%" : ""; }
+function vistaRecapPalestra() {
+  const atl = DEMO.atleti.find(x => x.id === recapPalState.atletaRif);
+  const esercizi = atl ? palLogEsercizi(atl.id) : [];
+  if (atl && !recapPalState.esercizio && esercizi.length) recapPalState.esercizio = esercizi[0];
+  const es = recapPalState.esercizio;
+
+  const sel = `
+  <div class="card"><h3>Recap palestra</h3>
+    <p class="et" style="margin-top:2px">Scegli atleta ed esercizio: un riepilogo che spiega se <b>carichi</b> e <b>velocità (VBT)</b> salgono, la <b>stima del massimale</b> (reale o ipotetico) e se migliora nel <b>generare potenza</b>, con le previsioni del momento.</p></div>
+  <div class="card">
+    <label class="lab">Atleta</label>
+    <select onchange="setRecapPalAtleta(this.value)" style="margin-top:6px">
+      <option value="">— scegli —</option>${DEMO.atleti.map(a => `<option value="${a.id}" ${recapPalState.atletaRif === a.id ? "selected" : ""}>${a.nome}</option>`).join("")}</select>
+    ${atl && esercizi.length ? `<label class="lab" style="display:block;margin-top:12px">Esercizio</label>
+      <select onchange="setRecapPalEs(this.value)" style="margin-top:6px">${esercizi.map(e => `<option ${es === e ? "selected" : ""}>${e}</option>`).join("")}</select>` : ""}
+  </div>`;
+
+  if (!atl) return sel + `<div class="card"><p class="et">Scegli un atleta.</p></div>`;
+  if (!esercizi.length) return sel + `<div class="card"><p class="et">Nessun esercizio registrato per ${atl.nome}. I dati compaiono man mano che chiude le sedute di palestra segnando pesi e VBT.</p></div>`;
+
+  const r = _recapPal(atl.id, es);
+  const f1 = x => x == null ? "—" : (Math.round(x * 100) / 100).toFixed(2);
+  const kg = x => x == null ? "—" : Math.round(x) + " kg";
+  const w = x => x == null ? "—" : Math.round(x) + " W";
+
+  // --- riga verdetti ---
+  const verdetti = `<div class="card">
+    <p class="sez" style="margin-top:0">Sta migliorando? · ${es} · ${atl.nome} <span class="et" style="font-weight:400">(${r.n} sedute)</span></p>
+    <div class="rp-grid">
+      <div class="rp-cell"><div class="rp-k">Carichi ${_rpPct(r.caricoVer)}</div>${_rpBadge(r.caricoVer)}<div class="rp-s">ultimo ${kg(r.pesoUlt)} · max ${kg(r.pesoMax)}</div></div>
+      <div class="rp-cell"><div class="rp-k">Velocità VBT ${_rpPct(r.velVer)}</div>${_rpBadge(r.velVer)}<div class="rp-s">${r.refLoad != null ? "a " + r.refLoad + " kg: " + f1(r.velRefFirst) + "→" + f1(r.velRefLast) + " m/s" : "ultima " + f1(r.vbtUlt) + " m/s"}</div></div>
+      <div class="rp-cell"><div class="rp-k">Massimale ${_rpPct(r.massUlt ? r.massVer : r.rmVer)}</div>${_rpBadge(r.massUlt ? (r.massVer.dir !== "na" ? r.massVer : r.rmVer) : r.rmVer)}<div class="rp-s">${r.massUlt ? "reale " + r.massUlt[1] + " kg" : (r.rmRecent ? "stima " + kg(r.rmRecent.rm) : (r.repEst ? "≈ " + r.repEst + " kg" : "—"))}</div></div>
+      <div class="rp-cell"><div class="rp-k">Potenza ${_rpPct(r.powVer)}</div>${_rpBadge(r.powVer)}<div class="rp-s">ora ${w(r.powUlt)} · max ${w(r.powMax)}</div></div>
+    </div>
+  </div>`;
+
+  // --- spiegazione a parole ---
+  const sp = [];
+  if (r.pesoPrimo != null && r.pesoUlt != null)
+    sp.push(`<b>Carichi:</b> ${r.caricoVer.dir === "up" ? "in aumento" : r.caricoVer.dir === "down" ? "in calo" : "stabili"} — da ~${kg(r.pesoPrimo)} a ~${kg(r.pesoUlt)} (max ${kg(r.pesoMax)}).`);
+  if (r.refLoad != null)
+    sp.push(`<b>Velocità (VBT):</b> a pari carico (<b>${r.refLoad} kg</b>) la velocità è passata da <b>${f1(r.velRefFirst)}</b> a <b>${f1(r.velRefLast)} m/s</b> — ${r.velVer.dir === "up" ? "i pesi \"corrono\" di più: stai spingendo meglio" : r.velVer.dir === "down" ? "la velocità è calata (fatica/carico alto o giornata storta)" : "velocità stabile"}.`);
+  else
+    sp.push(`<b>Velocità (VBT):</b> per confrontarla servono più sedute <b>allo stesso carico</b> (a pesi diversi la m/s non è confrontabile). Ultima registrata: ${f1(r.vbtUlt)} m/s.`);
+  if (r.massUlt) {
+    sp.push(`<b>Massimale:</b> registrato <b>${r.massUlt[1]} kg</b>${r.massUlt[2] ? " (" + r.massUlt[2] + ")" : ""}${r.massVer.dir !== "na" ? ` · andamento ${r.massVer.dir === "up" ? "in crescita" : r.massVer.dir === "down" ? "in calo" : "stabile"} (da ${r.massPrimo[1]} kg)` : ""}.${r.rmRecent ? ` La stima dalla velocità ora dà <b>~${kg(r.rmRecent.rm)}</b>${r.rmRecent.rm > Number(r.massUlt[1]) ? " (probabilmente il massimale reale è migliorato → rifallo o aggiornalo)" : ""}.` : ""}`);
+  } else if (r.rmRecent) {
+    sp.push(`<b>Massimale ipotetico:</b> non ne ha uno registrato; dalla retta carico-velocità la stima è <b>~${kg(r.rmRecent.rm)}</b> (MVT ${r.mvt} m/s)${r.rmVer.dir !== "na" ? ` · ${r.rmVer.dir === "up" ? "in crescita" : r.rmVer.dir === "down" ? "in calo" : "stabile"}` : ""}.`);
+  } else if (r.repEst) {
+    sp.push(`<b>Massimale ipotetico:</b> ≈ <b>${r.repEst} kg</b> (stima da ripetizioni, Epley). Per una stima migliore servono serie a <b>carichi diversi</b> con la velocità.`);
+  } else {
+    sp.push(`<b>Massimale:</b> servono serie a carichi diversi con la velocità (VBT) per stimarlo.`);
+  }
+  if (r.powUlt != null)
+    sp.push(`<b>Potenza:</b> ${r.powVer.dir === "up" ? "in aumento" : r.powVer.dir === "down" ? "in calo" : "stabile"} — ora ~${w(r.powUlt)} (max ${w(r.powMax)}). La potenza = carico × velocità: sale se alzi più peso, se lo muovi più veloce, o entrambi.`);
+  const spiegazione = `<div class="card"><p class="sez" style="margin-top:0">In parole</p>${sp.map(t => `<p class="et" style="margin:0 0 8px;line-height:1.5">${t}</p>`).join("")}</div>`;
+
+  // --- previsione: velocità attesa per %1RM (dalla stima attuale) ---
+  const regR = r.rmRecent || r.rmAll;
+  let previsione = "";
+  if (regR) {
+    const perc = [100, 90, 80, 70];
+    const righe = perc.map(p => { const c = Math.round(p / 100 * regR.rm); const vel = regR.reg.slope * c + regR.reg.intercept; return `<tr><td>${p}%</td><td class="pauto">${c}</td><td class="pauto">${vel.toFixed(2)}</td></tr>`; }).join("");
+    const r2 = regR.reg.r2;
+    previsione = `<div class="card">
+      <p class="sez" style="margin-top:0">Previsione di adesso · ${es}</p>
+      <div class="quadri"><div class="q wide"><div class="k">1RM stimato ORA</div><div class="v" style="color:var(--verde)">${kg(regR.rm)}</div></div>
+        <div class="q"><div class="k">Affidabilità R²</div><div class="v" style="color:${r2 == null ? "var(--txt3)" : r2 >= 0.9 ? "var(--verde)" : r2 >= 0.8 ? "var(--giallo)" : "var(--rosso)"}">${r2 != null ? r2.toFixed(2) : "—"}</div></div></div>
+      <p class="et" style="margin:10px 0 6px">A che velocità dovrebbe muovere ogni % (per allenarsi mirato)</p>
+      <table class="ptab" style="min-width:0"><thead><tr><th>%1RM</th><th>Carico (kg)</th><th>Vel. attesa (m/s)</th></tr></thead><tbody>${righe}</tbody></table>
+      <p class="et" style="margin-top:8px;color:var(--txt3)">Stima alla MVT ${r.mvt} m/s. Più R² è vicino a 1, più è affidabile; migliora con più serie a carichi diversi e massima intenzione.</p>
+    </div>`;
+  }
+
+  // --- grafici ---
+  const grafici = `<div class="card">
+    <p class="sez" style="margin-top:0">Potenza nel tempo (W)</p>
+    ${r.powSerie && r.powSerie.length ? (typeof chartSerie === "function" ? chartSerie(r.powSerie) : "") : `<p class="et">Servono sedute con peso + VBT.</p>`}
+    ${r.velSerie && r.velSerie.length ? `<p class="sez">Velocità a ${r.refLoad} kg (m/s)</p>${typeof chartSerie === "function" ? chartSerie(r.velSerie) : ""}` : ""}
+  </div>`;
+
+  return sel + verdetti + spiegazione + previsione + grafici;
+}
+
 // 6) PROFILO F-V SPRINT (Samozino-Morin 2016) — dai tempi parziali o da MySprint.
 const DIST_SPRINT = [5, 10, 15, 20, 30, 40];
 const MS_LABELS = ["F0/kg (N/kg)", "V0 (m/s)", "Pmax/kg (W/kg)", "RFmax (%)", "Sfv/kg"];
