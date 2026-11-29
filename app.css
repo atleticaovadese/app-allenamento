@@ -164,6 +164,12 @@ textarea:focus{outline:2px solid var(--blu);outline-offset:-1px}
 .cl-grande-top{display:flex;justify-content:space-between;align-items:flex-start;text-align:left;gap:8px}
 .cl-lavoro{font-size:18px;font-weight:800;margin-top:2px;line-height:1.2}
 .cl-big{font-size:54px;font-weight:800;line-height:1.1;letter-spacing:1px;margin:12px 0;font-variant-numeric:tabular-nums}
+.cl-riprow{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:10px}
+.cl-riplbl{font-size:13px;font-weight:700;color:var(--txt2,#9aa3b2);letter-spacing:.5px}
+.cl-ripbtn{width:38px;height:38px;flex:none;border:1px solid var(--line2);border-radius:10px;background:var(--card2);color:var(--txt);font-size:22px;font-weight:800;line-height:1;cursor:pointer}
+.cl-ripbtn:disabled{opacity:.35}
+.cl-ripn{min-width:40px;text-align:center;font-size:26px;font-weight:800;font-variant-numeric:tabular-nums}
+.cl-riphint{flex-basis:100%;text-align:center;font-size:11.5px;color:var(--txt3)}
 .cl-go{display:block;width:100%;padding:16px;border:0;border-radius:14px;font-size:20px;font-weight:800;color:#fff;background:linear-gradient(135deg,#2f6fd6,#4d8df0);cursor:pointer}
 .cl-row{display:flex;align-items:center;gap:11px}
 .cl-row.run{border-color:rgba(77,154,255,.55);box-shadow:0 0 0 1px rgba(77,154,255,.35)}

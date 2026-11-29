@@ -573,14 +573,30 @@ function _applicaCrono(s) {
   if (!cr || !(cr.tempi || []).length) return;
   const cand = (s.elementi || []).filter(e => Array.isArray(e.tempi));   // blocchi a ripetute (hanno le caselle tempi)
   if (!cand.length) return;
-  let tgt = (cr.distanza ? cand.find(e => Number(e.distanza) === Number(cr.distanza)) : null)
-    || cand.slice().sort((a, b) => (Number(b.ripetute) || 0) - (Number(a.ripetute) || 0))[0];
-  if (!tgt) return;
-  const n = Math.max(Number(tgt.ripetute) || 0, cr.tempi.length);
-  const tempi = Array(n).fill(null);
-  cr.tempi.forEach((t, i) => { if (i < n) tempi[i] = Number(t); });
-  tgt.tempi = tempi; tgt.ripetute = n;
-  s.daConfermare = true; s.cronoContenuto = cr.contenuto || "";
+  // ogni tempo porta con sé la DISTANZA e il NUMERO di ripetuta scelti al momento del rilevamento.
+  // (retro-compat: i vecchi salvataggi sono numeri → distanza = cr.distanza, ripetuta = ordine).
+  const norm = (cr.tempi || []).map((x, i) => (x && typeof x === "object")
+    ? { t: Number(x.t), dist: Number(x.dist) || Number(cr.distanza) || 0, rip: Number(x.rip) || (i + 1) }
+    : { t: Number(x), dist: Number(cr.distanza) || 0, rip: i + 1 });
+  // raggruppo per distanza: ogni distanza va sul SUO blocco (così i 60 non finiscono sui 3000)
+  const byDist = {};
+  norm.forEach(o => { if (!(o.t > 0)) return; (byDist[o.dist] = byDist[o.dist] || []).push(o); });
+  const usati = [];
+  let applied = false;
+  Object.keys(byDist).forEach(dk => {
+    const dist = Number(dk), group = byDist[dk];
+    let tgt = dist ? cand.find(e => Number(e.distanza) === dist && usati.indexOf(e) < 0) : null;
+    if (!tgt) tgt = cand.filter(e => usati.indexOf(e) < 0).sort((a, b) => (Number(b.ripetute) || 0) - (Number(a.ripetute) || 0))[0];
+    if (!tgt) return;
+    usati.push(tgt);
+    const maxRip = Math.max(Number(tgt.ripetute) || 0, group.length, ...group.map(o => o.rip || 0));
+    const tempi = Array.isArray(tgt.tempi) ? tgt.tempi.slice(0, maxRip) : [];
+    while (tempi.length < maxRip) tempi.push(null);
+    group.forEach((o, i) => { const idx = (o.rip ? o.rip - 1 : i); if (idx >= 0 && idx < maxRip) tempi[idx] = o.t; });   // ogni tempo alla SUA ripetuta
+    tgt.tempi = tempi; tgt.ripetute = maxRip;
+    applied = true;
+  });
+  if (applied) { s.daConfermare = true; s.cronoContenuto = cr.contenuto || ""; }
 }
 function _applicaSvolta(s) {
   if (!s || s.chiusa) return s;                 // già chiusa in questa sessione (edit live): non toccare

@@ -69,7 +69,7 @@ function avviaCronoLive() {
   lista.forEach(a => { atl[a.id] = { running: false, runStart: null, recStart: null, tempi: [] }; const tg = _clTargetAtleta(a, oggi); lavoroAtl[a.id] = tg.label; distAtl[a.id] = tg.distanza; });
   // scelta di default: la prima riga con distanza (il "corpo" di ripetute), altrimenti la prima
   let sel = opzioni.findIndex(o => o.distanza > 0); if (sel < 0) sel = opzioni.length ? 0 : -1;
-  S.cronoLive = { gruppo: g, data: oggi, lista: lista.map(a => a.id), opzioni, sel, custom: "", presenti, lavoroAtl, distAtl, selRip: {}, modo: null, repStart: null, nRep: 0, atl, setup: true };
+  S.cronoLive = { gruppo: g, data: oggi, lista: lista.map(a => a.id), opzioni, sel, custom: "", presenti, lavoroAtl, distAtl, selRip: {}, modo: null, repStart: null, nRep: 0, rip: 1, atl, setup: true };
   disegna(); window.scrollTo(0, 0);
 }
 function chiudiCronoLive() {
@@ -109,7 +109,7 @@ function _clTick() {
     if (st.running && st.runStart) { if (te) te.textContent = _clFmt(now - st.runStart); if (re) re.textContent = ""; }
     else {
       const ultimo = st.tempi.length ? st.tempi[st.tempi.length - 1] : null;
-      if (te) te.textContent = ultimo != null ? _clFmt(ultimo * 1000) : "–";
+      if (te) te.textContent = ultimo != null ? _clFmt((ultimo.t != null ? ultimo.t : ultimo) * 1000) : "–";
       if (re) re.textContent = st.recStart ? ("rec " + _clFmtRec(now - st.recStart)) : "";
     }
   });
@@ -118,6 +118,10 @@ function _clTick() {
 // ---- azioni ----
 function cronoGo() {               // crono grande: parte/riparte TUTTI i presenti sulla stessa ripetuta
   const C = S.cronoLive; if (!C) return;
+  C.rip = C.rip || 1;
+  // se la ripetuta corrente ha già dei tempi, premendo di nuovo stai iniziando QUELLA DOPO
+  const curHaTempi = (C.lista || []).some(id => C.presenti[id] && (C.atl[id].tempi || []).some(x => (x && x.rip) === C.rip));
+  if (C.repStart != null && curHaTempi) C.rip = C.rip + 1;
   const now = _clNow();
   C.repStart = now; C.nRep = (C.nRep || 0) + 1; C.setup = false;
   (C.lista || []).forEach(id => { if (C.presenti[id]) { const st = C.atl[id]; st.running = true; st.runStart = now; st.recStart = null; } });
@@ -127,7 +131,7 @@ function cronoGo() {               // crono grande: parte/riparte TUTTI i presen
 function cronoViaUno(id) {
   const C = S.cronoLive; if (!C) return;
   const st = C.atl[id]; if (!st) return;
-  C.presenti[id] = true; C.setup = false;
+  C.rip = C.rip || 1; C.presenti[id] = true; C.setup = false;
   st.running = true; st.runStart = _clNow(); st.recStart = null;
   if (C.repStart == null) C.repStart = st.runStart;   // così il crono grande mostra comunque qualcosa
   disegna();
@@ -136,7 +140,8 @@ function cronoStop(id) {            // stop del singolo atleta: registra il temp
   const C = S.cronoLive; if (!C) return;
   const st = C.atl[id]; if (!st || !st.running || !st.runStart) return;
   const t = Math.round((_clNow() - st.runStart) / 10) / 100;   // secondi, 2 decimali
-  st.tempi.push(t); st.running = false; st.recStart = _clNow();
+  st.tempi.push({ t: t, dist: _clSelDist(), rip: C.rip || 1 });   // ogni tempo porta distanza + n° ripetuta scelti ORA
+  st.running = false; st.recStart = _clNow();
   disegna();
 }
 function cronoAnnullaUltimo(id) {   // togli l'ultimo tempo registrato (mistap)
@@ -162,6 +167,17 @@ function _clLavoroLabel() {
   if (C.sel >= 0 && C.opzioni[C.sel]) return C.opzioni[C.sel].label;
   return (C.custom || "").trim() || "Allenamento";
 }
+// DISTANZA del lavoro SELEZIONATO ora (è questa che va salvata con ogni tempo, non quella del programma dell'atleta)
+function _clSelDist() {
+  const C = S.cronoLive; if (!C) return 0;
+  if (C.sel >= 0 && C.opzioni[C.sel]) return Number(C.opzioni[C.sel].distanza) || 0;
+  const m = String(C.custom || "").match(/(\d+)\s*m\b/i);   // dal testo a mano: "5 × 1000 m" → 1000
+  return m ? Number(m[1]) : 0;
+}
+// numero della ripetuta che stai cronometrando ORA (modo ripetute): si imposta a mano e avanza da solo
+function cronoRipSet(n) { const C = S.cronoLive; if (C) { C.rip = Math.max(1, Number(n) || 1); disegna(); } }
+function cronoRipMeno() { const C = S.cronoLive; if (C) { C.rip = Math.max(1, (C.rip || 1) - 1); disegna(); } }
+function cronoRipPiu() { const C = S.cronoLive; if (C) { C.rip = (C.rip || 1) + 1; disegna(); } }
 function cronoToggleSetup() { const C = S.cronoLive; if (C) { C.setup = !C.setup; disegna(); } }
 
 // --- persistenza locale: niente va perso se l'app si ricarica a metà allenamento ---
@@ -209,6 +225,9 @@ function cronoViaSelezionati() {
   const C = S.cronoLive; if (!C) return; C.selRip = C.selRip || {};
   const sel = (C.lista || []).filter(id => C.selRip[id] && C.presenti[id]);
   if (!sel.length) return;
+  C.rip = C.rip || 1;
+  const curHaTempi = sel.some(id => (C.atl[id].tempi || []).some(x => (x && x.rip) === C.rip));
+  if (C.repStart != null && curHaTempi) C.rip = C.rip + 1;
   const now = _clNow(); C.repStart = now; C.nRep = (C.nRep || 0) + 1; C.setup = false;
   sel.forEach(id => { const st = C.atl[id]; st.running = true; st.runStart = now; st.recStart = null; });
   disegna();
@@ -222,11 +241,13 @@ function cronoScegliModo(modo) {
     const pres = (C.lista || []).filter(id => C.presenti[id]);
     C.batt = {}; pres.forEach((id, i) => { C.batt[id] = Math.floor(i / 10) + 1; });   // batterie da max 10
     C.battAttiva = 1;
-    C.serie = { start: null, nRep: 0, passaggi: [], recStart: null, ordine: [] };
+    C.serie = { start: null, nRep: 0, passaggi: [], recStart: null, ordine: [], ripB: {} };
     C.setup = true;
   }
   disegna(); window.scrollTo(0, 0);
 }
+// numero della ripetuta IN CORSO per la batteria attiva (ogni batteria ha il suo conteggio)
+function _clBattRip() { const C = S.cronoLive; if (!C) return 1; const se = _clSerie(); se.ripB = se.ripB || {}; return se.ripB[C.battAttiva] || 1; }
 function _clVistaScegliModo(C) {
   const cap = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
   const dataLbl = (typeof dataLunga === "function") ? cap(dataLunga(C.data)) : C.data;
@@ -238,27 +259,33 @@ function _clVistaScegliModo(C) {
       <button class="cl-go" style="margin-top:11px;background:linear-gradient(135deg,#2f8f4e,#7bc043)" onclick="cronoScegliModo('serie')">🏁 Da serie / batteria<br><span style="font-size:12.5px;font-weight:600;opacity:.92">partono insieme (max 10): segni i passaggi con un tasto, poi assegni l'ordine d'arrivo</span></button>
     </div>`;
 }
-function _clSerie() { const C = S.cronoLive; if (!C) return null; C.serie = C.serie || { start: null, nRep: 0, passaggi: [], recStart: null, ordine: [] }; return C.serie; }
+function _clSerie() { const C = S.cronoLive; if (!C) return null; C.serie = C.serie || { start: null, nRep: 0, passaggi: [], recStart: null, ordine: [], ripB: {} }; return C.serie; }
 function cronoSetBatt(id, n) { const C = S.cronoLive; if (!C) return; C.batt = C.batt || {}; C.batt[id] = Number(n) || 1; disegna(); }
-function cronoBattAttiva(n) { const C = S.cronoLive; if (!C) return; const se = _clSerie(); se.start = null; se.passaggi = []; se.recStart = null; se.ordine = []; C.battAttiva = Number(n) || 1; disegna(); }
-function cronoSerieVia() { const C = S.cronoLive; if (!C) return; const se = _clSerie(); se.start = _clNow(); se.nRep = (se.nRep || 0) + 1; se.passaggi = []; se.recStart = null; C.setup = false; disegna(); }
+function cronoBattAttiva(n) { const C = S.cronoLive; if (!C) return; const se = _clSerie(); se.start = null; se.passaggi = []; se.recStart = null; se.ordine = []; C.battAttiva = Number(n) || 1; disegna(); }   // la batteria tiene il SUO n° di ripetuta (se.ripB)
+function cronoSerieVia() { const C = S.cronoLive; if (!C) return; const se = _clSerie(); se.start = _clNow(); se.passaggi = []; se.recStart = null; se.ordine = []; C.setup = false; disegna(); }
 function cronoSeriePassaggio() {
   const C = S.cronoLive; if (!C) return; const se = _clSerie(); if (se.start == null) return;
   const heat = (C.lista || []).filter(id => C.presenti[id] && (C.batt[id] || 1) === C.battAttiva);
   if (se.passaggi.length >= heat.length && heat.length) return;   // presi tutti
+  const idx = se.passaggi.length;
   se.passaggi.push(Math.round((_clNow() - se.start) / 10) / 100);
+  if (se.ordine[idx] == null) se.ordine[idx] = heat[idx] || null;   // default: ordine della lista (così anche l'ULTIMO tempo è già assegnato e verrà salvato)
   if (se.recStart == null) se.recStart = _clNow();   // recupero dal 1° arrivato
   disegna();
 }
-function cronoSeriePassaggioUndo() { const C = S.cronoLive; if (!C) return; const se = _clSerie(); if (!se.passaggi.length) return; se.passaggi.pop(); if (!se.passaggi.length) se.recStart = null; disegna(); }
+function cronoSeriePassaggioUndo() { const C = S.cronoLive; if (!C) return; const se = _clSerie(); if (!se.passaggi.length) return; se.passaggi.pop(); se.ordine.pop(); if (!se.passaggi.length) se.recStart = null; disegna(); }
 function cronoSerieSetOrdine(pos, aid) { const C = S.cronoLive; if (!C) return; const se = _clSerie(); se.ordine[pos] = aid || null; disegna(); }
+// «Chiudi batteria»: salva TUTTI i tempi (ultimo compreso) nella ripetuta appena conclusa, fa partire il recupero
+// e prepara la ripetuta successiva (pronta per il «Via!»). Ogni tempo porta distanza + n° di ripetuta.
 function cronoSerieConferma() {
   const C = S.cronoLive; if (!C) return; const se = _clSerie();
-  if (!se.passaggi.length) { alert("Non hai ancora segnato nessun passaggio."); return; }
-  const senzaAtl = se.passaggi.some((_, i) => !se.ordine[i]);
-  if (senzaAtl && typeof confirm === "function" && !confirm("Alcuni tempi non hanno un atleta assegnato e verranno ignorati. Confermo lo stesso?")) return;
-  se.passaggi.forEach((t, i) => { const aid = se.ordine[i]; if (aid && C.atl[aid]) C.atl[aid].tempi.push(t); });
-  se.start = null; se.passaggi = []; se.recStart = null;   // pronta per la prossima serie (l'ordine resta come default)
+  if (!se.passaggi.length) { alert("Non hai ancora segnato nessun passaggio da salvare."); return; }
+  const dist = _clSelDist(), rip = _clBattRip();
+  se.passaggi.forEach((t, i) => { const aid = se.ordine[i]; if (aid && C.atl[aid]) C.atl[aid].tempi.push({ t: t, dist: dist, rip: rip }); });
+  se.ripB = se.ripB || {}; se.ripB[C.battAttiva] = rip + 1;   // batteria attiva: pronta per la ripetuta successiva
+  se.nRep = (se.nRep || 0) + 1;
+  se.recStart = _clNow();                 // parte SUBITO il recupero
+  se.start = null; se.passaggi = []; se.ordine = [];
   disegna(); window.scrollTo(0, 0);
 }
 function _clVistaSerie(C) {
@@ -277,6 +304,8 @@ function _clVistaSerie(C) {
       <label class="lab">Lavoro del gruppo</label>
       <select onchange="cronoSetLavoro(this.value)" style="margin-top:6px">${opt}<option value="custom" ${C.sel < 0 ? "selected" : ""}>✎ scrivilo a mano…</option></select>
       ${C.sel < 0 ? `<input value="${esc(C.custom)}" placeholder="es. 5 × 200 m" oninput="cronoSetCustom(this.value)" onchange="disegna()" style="margin-top:8px">` : ""}
+      <label class="lab" style="display:block;margin-top:14px">Chi partecipa oggi (${pres.length}) <span style="color:var(--txt3)">— togli chi è assente o messo per sbaglio (resta nel gruppo)</span></label>
+      <div class="cl-presenti">${(C.lista || []).map(id => `<button class="cl-chip ${C.presenti[id] ? "on" : ""}" onclick="cronoTogglePresente('${id}')">${C.presenti[id] ? "✓ " : ""}${esc(nomeDi(id))}</button>`).join("")}</div>
       <label class="lab" style="display:block;margin-top:14px">Batterie (max 10 per batteria) — tocca il numero per spostare</label>
       ${pres.map(id => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid var(--line)">
           <span>${esc(nomeDi(id))}</span>
@@ -299,8 +328,9 @@ function _clVistaSerie(C) {
 
   const lavoro = _clLavoroLabel();
   // in corsa: tutta l'area clock+passaggio è un TASTO GIGANTE (tocca ovunque qui a ogni arrivo)
+  const ripN = _clBattRip();
   const corpoGrande = se.start == null
-    ? `<div class="cl-big" id="cl-big">0:00.00</div><button class="cl-go" onclick="cronoSerieVia()">▶ Via! (batteria ${C.battAttiva})</button>`
+    ? `<div class="cl-big" id="cl-big">0:00.00</div><button class="cl-go" onclick="cronoSerieVia()">▶ Via! · Ripetuta ${ripN}${nBatt > 1 ? " · batteria " + C.battAttiva : ""}</button>`
     : `<div class="cl-tapzone" onclick="cronoSeriePassaggio()">
         <div class="cl-big" id="cl-big">0:00.00</div>
         <div class="cl-tapzone-lbl">⏱ PASSAGGIO · ${se.passaggi.length}/${heat.length}</div>
@@ -312,11 +342,11 @@ function _clVistaSerie(C) {
       ${battSel}
       ${corpoGrande}
       <p class="cl-rec" id="cl-serie-rec" style="text-align:center;margin:8px 0 0;min-height:16px"></p>
-      <p class="et" style="text-align:center;margin:4px 0 0">${se.nRep ? "Serie " + se.nRep + " · batteria di " + heat.length : "Premi «Via!» e poi «Passaggio» a ogni arrivo"}</p>
+      <p class="et" style="text-align:center;margin:4px 0 0"><b>Ripetuta ${ripN}</b> · batteria di ${heat.length}${se.start == null && se.recStart ? " · recupero in corso, poi «Via!» per la prossima" : (se.start == null ? " · premi «Via!»" : " · tocca a ogni arrivo")}</p>
     </div>`;
 
   const assegna = se.passaggi.length ? `<div class="card">
-      <p class="sez" style="margin-top:0">Ordine d'arrivo · assegna gli atleti</p>
+      <p class="sez" style="margin-top:0">Ripetuta ${ripN} · ordine d'arrivo (già assegnato di default, correggi se serve)</p>
       ${se.passaggi.map((t, i) => `<div class="cl-ass-row">
           <span class="cl-ass-pos">${i + 1}°</span>
           <span class="cl-ass-t">${_clFmt(t * 1000)}</span>
@@ -324,11 +354,11 @@ function _clVistaSerie(C) {
         </div>`).join("")}
       <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
         <button class="btn btn-2" style="width:auto;padding:8px 12px" onclick="cronoSeriePassaggioUndo()">↶ togli ultimo</button>
-        <button class="btn" style="flex:1" onclick="cronoSerieConferma()">✓ Conferma la serie</button>
+        <button class="btn" style="flex:1" onclick="cronoSerieConferma()">🏁 Chiudi batteria · salva Ripetuta ${ripN}</button>
       </div>
     </div>` : "";
 
-  const prog = heat.map(id => { const tp = C.atl[id].tempi; return `<div class="card cl-row"><span class="av" style="width:34px;height:34px;font-size:11px">${_clIniz(nomeDi(id))}</span><div style="flex:1;min-width:0"><h3 style="margin:0;font-size:14px">${esc(nomeDi(id))}</h3>${tp.length ? `<div class="cl-times">${tp.map((t, i) => `<span class="cl-time-chip">${i + 1}: ${_clFmt(t * 1000)}</span>`).join("")}</div>` : `<span class="et" style="margin:0">nessun tempo</span>`}</div></div>`; }).join("");
+  const prog = heat.map(id => { const tp = C.atl[id].tempi; return `<div class="card cl-row"><span class="av" style="width:34px;height:34px;font-size:11px">${_clIniz(nomeDi(id))}</span><div style="flex:1;min-width:0"><h3 style="margin:0;font-size:14px">${esc(nomeDi(id))}</h3>${tp.length ? `<div class="cl-times">${tp.map((o, i) => `<span class="cl-time-chip">${(o.rip || i + 1)}: ${_clFmt((o.t != null ? o.t : o) * 1000)}</span>`).join("")}</div>` : `<span class="et" style="margin:0">nessun tempo</span>`}</div></div>`; }).join("");
 
   const fine = _clQualcosaFatto() ? `<button class="btn" style="margin-top:14px" onclick="cronoFine()">✓ Fine allenamento · salva i tempi</button>` : "";
 
@@ -417,15 +447,23 @@ function vistaCronoLive() {
         <div><div class="et" style="margin:0">Lavoro del gruppo</div><div class="cl-lavoro">${_clEsc(lavoro)}</div></div>
         <button class="btn btn-2" style="width:auto;padding:6px 10px;font-size:12px" onclick="cronoToggleSetup()">${C.setup ? "Nascondi" : "⚙ Setup"}</button>
       </div>
+      <div class="cl-riprow">
+        <span class="cl-riplbl">Ripetuta</span>
+        <button class="cl-ripbtn" onclick="cronoRipMeno()" ${(C.rip || 1) <= 1 ? "disabled" : ""}>−</button>
+        <span class="cl-ripn" id="cl-ripn">${C.rip || 1}</span>
+        <button class="cl-ripbtn" onclick="cronoRipPiu()">+</button>
+        <span class="cl-riphint">i tempi vanno su questa ripetuta${_clSelDist() ? " · " + _clSelDist() + "m" : ""}</span>
+      </div>
       <div class="cl-big" id="cl-big">0:00.00</div>
       ${bigBtn}${selBtn}
-      <p class="et" style="text-align:center;margin:8px 0 0">${nSel ? "Spunta i nomi per partire insieme in sottogruppo" : (C.nRep ? "Ripetuta " + C.nRep + " · il crono grande li fa partire tutti" : "Premi «Via!» per far partire tutti insieme")}</p>
+      <p class="et" style="text-align:center;margin:8px 0 0">${nSel ? "Spunta i nomi per partire insieme in sottogruppo" : "Premi «Via!» per far partire tutti insieme · poi «+» per la ripetuta dopo (avanza anche da solo)"}</p>
     </div>`;
 
   // --- righe atleti ---
   const righe = (C.lista || []).filter(id => C.presenti[id]).map(id => {
     const st = C.atl[id];
-    const tDisp = st.running ? "0:00.00" : (st.tempi.length ? _clFmt(st.tempi[st.tempi.length - 1] * 1000) : "–");
+    const _ult = st.tempi.length ? st.tempi[st.tempi.length - 1] : null;
+    const tDisp = st.running ? "0:00.00" : (_ult != null ? _clFmt((_ult.t != null ? _ult.t : _ult) * 1000) : "–");
     const stato = st.running ? "s-run" : (st.recStart ? "s-rec" : "");
     const sel = (C.selRip && C.selRip[id]) ? "s-sel" : "";
     const azione = st.running
@@ -468,11 +506,12 @@ async function cronoFine() {
   for (const id of conTempi) {
     const a = (DEMO.atleti || []).find(x => x.id === id); if (!a) continue;
     const giorno = (typeof giornoDataAtleta === "function") ? giornoDataAtleta(a, oggi, "pista") : 1;
+    const tempi = C.atl[id].tempi.slice();   // oggetti {t, dist, rip}: ognuno sa la sua distanza e ripetuta
     const dati = {
       daConfermare: true,
       cronoContenuto: (C.lavoroAtl && C.lavoroAtl[id]) ? C.lavoroAtl[id] : _clLavoroLabel(),
-      cronoDist: (C.distAtl && C.distAtl[id]) ? C.distAtl[id] : ((C.sel >= 0 && C.opzioni[C.sel]) ? C.opzioni[C.sel].distanza : 0),
-      cronoTempi: C.atl[id].tempi.slice()
+      cronoDist: (tempi[0] && tempi[0].dist) || _clSelDist() || ((C.sel >= 0 && C.opzioni[C.sel]) ? C.opzioni[C.sel].distanza : 0),
+      cronoTempi: tempi
     };
     if (typeof salvaCronoDaConfermareDB === "function") { try { await salvaCronoDaConfermareDB(id, oggi, giorno, dati); } catch (e) { } }
     n++;
