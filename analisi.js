@@ -1108,6 +1108,15 @@ function _rpVerdT(early, recent, soglia) {   // tempo: più BASSO = meglio → "
   const d = recent - early, pct = early !== 0 ? d / Math.abs(early) * 100 : 0, s = soglia != null ? soglia : 1;
   return { dir: pct < -s ? "up" : (pct > s ? "down" : "flat"), pct: -pct };
 }
+function _rpParseT(x) {   // interpreta un obiettivo gara: numero (s) o "m:ss(.cc)" → secondi
+  if (x == null || x === "") return null;
+  if (typeof x === "number") return x;
+  const s = String(x).trim();
+  if (/^\d+(\.\d+)?$/.test(s)) return parseFloat(s);
+  const m = s.match(/(\d+):(\d+)(?:[.,](\d+))?/);
+  if (m) return (+m[1]) * 60 + (+m[2]) + (m[3] ? +("0." + m[3]) : 0);
+  return null;
+}
 function _recapPistaBody(atl, dist) {
   if (!atl || !dist) return "";
   const voci = pistaLogVoci(atl.id, dist);
@@ -1139,22 +1148,58 @@ function _recapPistaBody(atl, dist) {
   if (reg && reg.slope < 0 && proj3 > 0) projTxt = `Se il miglioramento continua (~${Math.abs(perWeek).toFixed(1)} s a settimana), tra <b>3 settimane</b> il miglior tempo sui ${dist} m potrebbe essere ~<b>${fT(proj3)}</b> e tra <b>4</b> ~<b>${fT(proj4)}</b> (ora ${fT(lastBest)}).`;
   else if (reg && reg.slope > 0) projTxt = `Il trend recente è in <b>peggioramento</b>: senza aggiustamenti, tra 3-4 settimane i tempi rischiano di salire. Rivedi recupero e intensità.`;
   else projTxt = `Tempi sostanzialmente stabili: per una previsione più netta servono altre sedute sui ${dist} m.`;
-  // --- consiglio lavoro vs intensità ---
+  // --- RPE (sforzo percepito) e n° ripetute recenti: per capire se è FATICA o STIMOLO scarso ---
+  const svP = (DEMO.seduteSvolte && DEMO.seduteSvolte[atl.id] || []).filter(s => s.tipo === "pista" && s.rpe != null);
+  const rpeByDate = {}; svP.forEach(s => { rpeByDate[s.data] = Number(s.rpe); });
+  const recN = Math.min(3, voci.length);
+  const rpeVals = voci.slice(-recN).map(v => rpeByDate[v.data]).filter(x => x != null && !isNaN(x));
+  const rpeRecent = rpeVals.length ? Math.round(_rpAvg(rpeVals) * 10) / 10 : null;
+  const repsRecent = Math.round(_rpAvg(voci.slice(-recN).map(v => v.n))) || null;
+
+  // --- consiglio lavoro vs intensità (con RPE: fatica vs stimolo) ---
   let consiglio;
   if (timeVer.dir === "up") consiglio = `✅ <b>Sta migliorando</b>: il lavoro attuale sui ${dist} m funziona — continua su questa linea, con piccoli aumenti graduali.`;
-  else if (timeVer.dir === "down") consiglio = `⚠️ <b>Tempi in calo</b>: occhio a fatica e recupero — valuta una settimana di scarico o recuperi più lunghi tra le ripetute.`;
+  else if (timeVer.dir === "down") consiglio = `⚠️ <b>Tempi in calo</b>${rpeRecent != null && rpeRecent >= 8 ? ` con sforzo alto (RPE ~${rpeRecent})` : ""}: probabile <b>fatica/accumulo</b> — una settimana di <b>scarico</b> o recuperi più lunghi, poi riprova.`;
+  else if (rpeRecent != null && rpeRecent >= 8) consiglio = `🎯 <b>Plateau con RPE alto (~${rpeRecent})</b>: sembra più <b>FATICA</b> che poco stimolo → prima <b>recupero/scarico</b>, poi rialza l'intensità.`;
+  else if (rpeRecent != null && rpeRecent <= 6.5) consiglio = `🎯 <b>Plateau con RPE basso (~${rpeRecent})</b>: lo stimolo è troppo comodo → più <b>INTENSITÀ</b> (ripetute più veloci, recuperi pieni).`;
   else consiglio = volVer.dir === "up"
     ? `🎯 <b>Plateau</b> coi tempi mentre il volume cresce → serve più <b>INTENSITÀ</b>: meno ripetute ma più veloci, con recuperi pieni (qualità prima della quantità).`
     : `🎯 <b>Plateau</b>: alza lo stimolo → più <b>INTENSITÀ</b> (ripetute più veloci, recuperi completi) oppure, se la base è corta, più <b>LAVORO</b> (volume/ripetute).`;
+  const rpeLine = (rpeRecent != null || repsRecent) ? `<p class="et" style="margin:0 0 8px;line-height:1.5"><b>Sforzo & volume:</b> RPE medio recente ${rpeRecent != null ? "~<b>" + rpeRecent + "</b>" : "n/d"}${repsRecent ? ` · ~<b>${repsRecent}</b> ripetute/seduta` : ""}.</p>` : "";
+
   const spiegazione = `<div class="card">
     <p class="sez" style="margin-top:0">In parole</p>
     <p class="et" style="margin:0 0 8px;line-height:1.5"><b>Tempi:</b> ${timeVer.dir === "up" ? "in miglioramento" : timeVer.dir === "down" ? "in peggioramento" : "stabili"} — miglior tempo da <b>${fT(primoBest)}</b> a <b>${fT(lastBest)}</b>.</p>
     <p class="et" style="margin:0 0 8px;line-height:1.5"><b>Lavoro:</b> volume ${volVer.dir === "up" ? "in aumento" : volVer.dir === "down" ? "in calo" : "stabile"} (ultimo ${lastVol != null ? lastVol + " m" : "—"}).</p>
+    ${rpeLine}
     <p class="et" style="margin:0 0 8px;line-height:1.5"><b>Previsione:</b> ${projTxt}</p>
     <p class="et" style="margin:0;line-height:1.5">${consiglio}</p>
-    <p class="et" style="margin:8px 0 0;color:var(--txt3)">Il massimale "vero" su questa distanza si vede in <b>gara</b>: qui si guarda come stanno andando le <b>ripetute</b> in allenamento.</p>
   </div>`;
-  return verdetti + spiegazione;
+
+  // --- IN GARA: quanto può valere (tempi MANUALI) + obiettivo se c'è una gara su questa distanza ---
+  let garaBlocco = "";
+  if (lastBest != null) {
+    const grp = (typeof gruppoDi === "function") ? gruppoDi(atl) : null;
+    const gare = (typeof gareGruppo === "function" && grp) ? gareGruppo(grp) : [];
+    const oggi = (typeof oggiISO === "function") ? oggiISO() : new Date().toISOString().slice(0, 10);
+    const g0 = gare.filter(g => g.data && g.data >= oggi && ((String(g.gara || "").match(/\d+/g) || []).map(Number).indexOf(Number(dist)) >= 0))
+      .sort((a, b) => a.data < b.data ? -1 : 1)[0];
+    const righe = [`<b>Valore gara indicativo:</b> ~<b>${fT(lastBest)}</b> (prova unica a tutta). I tempi sono <b>manuali</b>: in gara col crono <b>elettronico</b> aspettati ~<b>0,2–0,3 s in più</b>.`];
+    if (g0) {
+      let s2 = `<b>Prossima gara ${dist} m:</b> ${g0.gara || dist + " m"}${g0.luogo ? " · " + g0.luogo : ""}${g0.data ? " · " + (typeof fmtDataAnno === "function" ? fmtDataAnno(g0.data) : g0.data) : ""}.`;
+      const projRace = (reg && isFinite(reg.slope)) ? reg.slope * _rpDays(voci[0].data, g0.data) + reg.intercept : null;
+      const obT = _rpParseT(g0.obiettivo);
+      if (projRace != null && reg.slope < 0 && projRace > 0) {
+        s2 += ` Al ritmo attuale, per quella data il miglior tempo stimato è ~<b>${fT(projRace)}</b>`;
+        if (obT != null) s2 += projRace <= obT ? ` → <span style="color:var(--verde)">arriva all'obiettivo (${fT(obT)})</span>` : ` → <span style="color:var(--ambra,#e6a83c)">sopra l'obiettivo (${fT(obT)}) di ~${Math.abs(projRace - obT).toFixed(1)} s: serve lavoro/intensità mirata</span>`;
+        s2 += ".";
+      } else if (obT != null) s2 += ` Obiettivo: ${fT(obT)}.`;
+      righe.push(s2);
+    }
+    garaBlocco = `<div class="card"><p class="sez" style="margin-top:0">In gara</p>${righe.map(t => `<p class="et" style="margin:0 0 8px;line-height:1.5">${t}</p>`).join("")}<p class="et" style="margin:0;color:var(--txt3)">Stima indicativa: prevedere la gara dagli allenamenti è incerto e i tempi manuali vanno presi con le molle. Il valore "vero" resta la gara.</p></div>`;
+  }
+
+  return verdetti + spiegazione + garaBlocco;
 }
 
 // 6) PROFILO F-V SPRINT (Samozino-Morin 2016) — dai tempi parziali o da MySprint.
