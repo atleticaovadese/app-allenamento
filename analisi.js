@@ -828,7 +828,7 @@ function _andaPistaCorpo(atl, dist, met) {
           <td class="pauto" style="color:#e05a5a">${v.media != null ? fmtTempoPista(v.media, atl) : "—"}</td>
           <td class="pauto">${v.somma != null ? fmtTempoPista(v.somma, atl) : "—"}</td>
           <td>${v.volume != null ? v.volume : "—"}</td></tr>`).join("")}</tbody></table></div>
-    </div>`;
+    </div>${typeof _recapPistaBody === "function" ? _recapPistaBody(atl, dist) : ""}`;
   }
 
   // altre metriche (volume / velocità): linea singola, come prima
@@ -936,16 +936,15 @@ function vistaAndamentoPalestra() {
         ${chartSerie(serie)}
         <table class="ptab" style="min-width:0;margin-top:10px"><thead><tr><th>Data</th><th>Ser</th><th>Rep</th><th>Peso</th><th>Vol</th><th>RPE</th><th>VBT</th></tr></thead>
           <tbody>${vociF.map(v => `<tr><td>${typeof fmtDataAnno === "function" ? fmtDataAnno(v.data) : v.data}</td><td>${v.serie != null ? v.serie : "—"}</td><td>${v.rep != null ? v.rep : "—"}</td><td class="pauto">${v.peso != null ? v.peso : (v.carico != null ? v.carico : "—")}</td><td>${v.volume != null ? v.volume : "—"}</td><td>${v.rpe != null ? v.rpe : "—"}</td><td>${v.vbtEseguita != null ? Number(v.vbtEseguita).toFixed(2) : "—"}</td></tr>`).join("")}</tbody></table>
-      </div>`}`;
+      </div>
+      ${typeof _recapPalBody === "function" ? _recapPalBody(atl.id, es) : ""}`}`;
 }
 
 // ============================================================================
 //  RECAP PALESTRA — atleta + esercizio: carichi, velocità VBT, stima 1RM e potenza,
 //  con spiegazione e "sta migliorando?" per ogni dimensione. Si basa su DEMO.vbtLog.
+//  Si mostra IN FONDO al Monitoraggio Palestra (Andamento Palestra), solo allenatore.
 // ============================================================================
-let recapPalState = { atletaRif: "", esercizio: "" };
-function setRecapPalAtleta(id) { recapPalState.atletaRif = id; recapPalState.esercizio = ""; disegna(); }
-function setRecapPalEs(e) { recapPalState.esercizio = e; disegna(); }
 
 function _rpWin(arr) {   // divide una serie (ordinata nel tempo) in finestra INIZIALE e RECENTE
   const n = arr.length; if (!n) return { early: [], recent: [] };
@@ -1031,27 +1030,12 @@ function _rpBadge(ver) {
   return `<span class="rp-b rp-flat">→ stabile</span>`;
 }
 function _rpPct(ver) { return (ver && ver.pct != null && ver.dir !== "na") ? (ver.pct >= 0 ? "+" : "") + ver.pct.toFixed(0) + "%" : ""; }
-function vistaRecapPalestra() {
-  const atl = DEMO.atleti.find(x => x.id === recapPalState.atletaRif);
-  const esercizi = atl ? palLogEsercizi(atl.id) : [];
-  if (atl && !recapPalState.esercizio && esercizi.length) recapPalState.esercizio = esercizi[0];
-  const es = recapPalState.esercizio;
-
-  const sel = `
-  <div class="card"><h3>Recap palestra</h3>
-    <p class="et" style="margin-top:2px">Scegli atleta ed esercizio: un riepilogo che spiega se <b>carichi</b> e <b>velocità (VBT)</b> salgono, la <b>stima del massimale</b> (reale o ipotetico) e se migliora nel <b>generare potenza</b>, con le previsioni del momento.</p></div>
-  <div class="card">
-    <label class="lab">Atleta</label>
-    <select onchange="setRecapPalAtleta(this.value)" style="margin-top:6px">
-      <option value="">— scegli —</option>${DEMO.atleti.map(a => `<option value="${a.id}" ${recapPalState.atletaRif === a.id ? "selected" : ""}>${a.nome}</option>`).join("")}</select>
-    ${atl && esercizi.length ? `<label class="lab" style="display:block;margin-top:12px">Esercizio</label>
-      <select onchange="setRecapPalEs(this.value)" style="margin-top:6px">${esercizi.map(e => `<option ${es === e ? "selected" : ""}>${e}</option>`).join("")}</select>` : ""}
-  </div>`;
-
-  if (!atl) return sel + `<div class="card"><p class="et">Scegli un atleta.</p></div>`;
-  if (!esercizi.length) return sel + `<div class="card"><p class="et">Nessun esercizio registrato per ${atl.nome}. I dati compaiono man mano che chiude le sedute di palestra segnando pesi e VBT.</p></div>`;
-
-  const r = _recapPal(atl.id, es);
+// corpo del recap (senza selettori): si mostra IN FONDO al Monitoraggio Palestra, scelto atleta+esercizio
+function _recapPalBody(aid, es) {
+  const atl = DEMO.atleti.find(x => x.id === aid);
+  if (!atl || !es) return "";
+  const r = _recapPal(aid, es);
+  if (!r.n) return "";
   const f1 = x => x == null ? "—" : (Math.round(x * 100) / 100).toFixed(2);
   const kg = x => x == null ? "—" : Math.round(x) + " kg";
   const w = x => x == null ? "—" : Math.round(x) + " W";
@@ -1062,7 +1046,7 @@ function vistaRecapPalestra() {
     <div class="rp-grid">
       <div class="rp-cell"><div class="rp-k">Carichi ${_rpPct(r.caricoVer)}</div>${_rpBadge(r.caricoVer)}<div class="rp-s">ultimo ${kg(r.pesoUlt)} · max ${kg(r.pesoMax)}</div></div>
       <div class="rp-cell"><div class="rp-k">Velocità VBT ${_rpPct(r.velVer)}</div>${_rpBadge(r.velVer)}<div class="rp-s">${r.refLoad != null ? "a " + r.refLoad + " kg: " + f1(r.velRefFirst) + "→" + f1(r.velRefLast) + " m/s" : "ultima " + f1(r.vbtUlt) + " m/s"}</div></div>
-      <div class="rp-cell"><div class="rp-k">Massimale ${_rpPct(r.massUlt ? r.massVer : r.rmVer)}</div>${_rpBadge(r.massUlt ? (r.massVer.dir !== "na" ? r.massVer : r.rmVer) : r.rmVer)}<div class="rp-s">${r.massUlt ? "reale " + r.massUlt[1] + " kg" : (r.rmRecent ? "stima " + kg(r.rmRecent.rm) : (r.repEst ? "≈ " + r.repEst + " kg" : "—"))}</div></div>
+      <div class="rp-cell"><div class="rp-k">Massimale ${_rpPct(r.massUlt ? r.massVer : r.rmVer)}</div>${_rpBadge(r.massUlt ? (r.massVer.dir !== "na" ? r.massVer : r.rmVer) : r.rmVer)}<div class="rp-s">${r.massUlt ? "reale " + r.massUlt[1] + " kg" : (r.rmRecent ? `<b style="color:var(--verde)">ipotetico ${kg(r.rmRecent.rm)}</b>` : (r.repEst ? `<b style="color:var(--verde)">≈ ${r.repEst} kg</b>` : "—"))}</div></div>
       <div class="rp-cell"><div class="rp-k">Potenza ${_rpPct(r.powVer)}</div>${_rpBadge(r.powVer)}<div class="rp-s">ora ${w(r.powUlt)} · max ${w(r.powMax)}</div></div>
     </div>
   </div>`;
@@ -1094,14 +1078,12 @@ function vistaRecapPalestra() {
   if (regR) {
     const perc = [100, 90, 80, 70];
     const righe = perc.map(p => { const c = Math.round(p / 100 * regR.rm); const vel = regR.reg.slope * c + regR.reg.intercept; return `<tr><td>${p}%</td><td class="pauto">${c}</td><td class="pauto">${vel.toFixed(2)}</td></tr>`; }).join("");
-    const r2 = regR.reg.r2;
-    previsione = `<div class="card">
+    previsione = `<div class="card" style="border-color:rgba(124,194,67,.4)">
       <p class="sez" style="margin-top:0">Previsione di adesso · ${es}</p>
-      <div class="quadri"><div class="q wide"><div class="k">1RM stimato ORA</div><div class="v" style="color:var(--verde)">${kg(regR.rm)}</div></div>
-        <div class="q"><div class="k">Affidabilità R²</div><div class="v" style="color:${r2 == null ? "var(--txt3)" : r2 >= 0.9 ? "var(--verde)" : r2 >= 0.8 ? "var(--giallo)" : "var(--rosso)"}">${r2 != null ? r2.toFixed(2) : "—"}</div></div></div>
+      <div class="quadri"><div class="q wide"><div class="k">${r.massUlt ? "1RM stimato ORA dalla velocità" : "Massimale IPOTETICO ora"}</div><div class="v" style="color:var(--verde)">${kg(regR.rm)}</div></div></div>
       <p class="et" style="margin:10px 0 6px">A che velocità dovrebbe muovere ogni % (per allenarsi mirato)</p>
       <table class="ptab" style="min-width:0"><thead><tr><th>%1RM</th><th>Carico (kg)</th><th>Vel. attesa (m/s)</th></tr></thead><tbody>${righe}</tbody></table>
-      <p class="et" style="margin-top:8px;color:var(--txt3)">Stima alla MVT ${r.mvt} m/s. Più R² è vicino a 1, più è affidabile; migliora con più serie a carichi diversi e massima intenzione.</p>
+      <p class="et" style="margin-top:8px;color:var(--txt3)">Stima alla MVT ${r.mvt} m/s. Migliora con più serie a carichi diversi e massima intenzione.</p>
     </div>`;
   }
 
@@ -1112,7 +1094,67 @@ function vistaRecapPalestra() {
     ${r.velSerie && r.velSerie.length ? `<p class="sez">Velocità a ${r.refLoad} kg (m/s)</p>${typeof chartSerie === "function" ? chartSerie(r.velSerie) : ""}` : ""}
   </div>`;
 
-  return sel + verdetti + spiegazione + previsione + grafici;
+  return verdetti + spiegazione + previsione + grafici;
+}
+
+// ============================================================================
+//  RECAP PISTA — su una distanza (le ripetute che si stanno facendo): come vanno i
+//  tempi, previsione a 3-4 settimane dai tempi, e se serve più LAVORO o più INTENSITÀ.
+//  Il massimale "vero" viene dalle gare: qui si guarda il trend delle ripetute. Solo coach.
+// ============================================================================
+function _rpDays(a, b) { try { return (new Date(b + "T00:00:00") - new Date(a + "T00:00:00")) / 86400000; } catch (e) { return 0; } }
+function _rpVerdT(early, recent, soglia) {   // tempo: più BASSO = meglio → "up" = migliora
+  if (early == null || recent == null) return { dir: "na" };
+  const d = recent - early, pct = early !== 0 ? d / Math.abs(early) * 100 : 0, s = soglia != null ? soglia : 1;
+  return { dir: pct < -s ? "up" : (pct > s ? "down" : "flat"), pct: -pct };
+}
+function _recapPistaBody(atl, dist) {
+  if (!atl || !dist) return "";
+  const voci = pistaLogVoci(atl.id, dist);
+  if (voci.length < 2) return voci.length ? `<div class="card"><p class="et" style="margin:0">Serve almeno una 2ª seduta sui <b>${dist} m</b> per il recap e la previsione.</p></div>` : "";
+  const fT = t => (typeof fmtTempoPista === "function") ? fmtTempoPista(t, atl) : (t == null ? "—" : (Math.round(t * 100) / 100) + "s");
+  const bests = voci.map(v => v.best), vols = voci.map(v => v.volume);
+  // --- tempo (miglior) ---
+  const wB = _rpWin(bests), bestEarly = _rpAvg(wB.early), bestRecent = _rpAvg(wB.recent), timeVer = _rpVerdT(bestEarly, bestRecent, 1);
+  const lastBest = bests[bests.length - 1], primoBest = bests[0];
+  // --- volume (lavoro) ---
+  const wV = _rpWin(vols), volVer = _rpVerdict(_rpAvg(wV.early), _rpAvg(wV.recent), 5);
+  const lastVol = vols[vols.length - 1], maxVol = vols.filter(x => x != null).length ? Math.max(...vols.filter(x => x != null)) : null;
+  // --- previsione dai tempi (retta tempo-giorni) ---
+  const pts = voci.filter(v => v.best != null).map(v => ({ x: _rpDays(voci[0].data, v.data), y: v.best }));
+  const reg = pts.length >= 3 ? regressione(pts) : (pts.length === 2 ? { slope: (pts[1].y - pts[0].y) / (pts[1].x - pts[0].x || 1), intercept: pts[0].y, r2: null } : null);
+  const lastDay = pts.length ? pts[pts.length - 1].x : 0;
+  let perWeek = null, proj3 = null, proj4 = null;
+  if (reg && isFinite(reg.slope)) { perWeek = reg.slope * 7; proj3 = reg.slope * (lastDay + 21) + reg.intercept; proj4 = reg.slope * (lastDay + 28) + reg.intercept; }
+  // --- verdetti ---
+  const verdetti = `<div class="card">
+    <p class="sez" style="margin-top:0">Come vanno le ripetute? · ${dist} m · ${atl.nome} <span class="et" style="font-weight:400">(${voci.length} sedute)</span></p>
+    <div class="rp-grid">
+      <div class="rp-cell"><div class="rp-k">Tempo miglior ${_rpPct(timeVer)}</div>${_rpBadge(timeVer)}<div class="rp-s">da ${fT(primoBest)} a ${fT(lastBest)}</div></div>
+      <div class="rp-cell"><div class="rp-k">Lavoro (volume) ${_rpPct(volVer)}</div>${_rpBadge(volVer)}<div class="rp-s">ultimo ${lastVol != null ? lastVol + " m" : "—"} · max ${maxVol != null ? maxVol + " m" : "—"}</div></div>
+    </div>
+  </div>`;
+  // --- previsione ---
+  let projTxt;
+  if (reg && reg.slope < 0 && proj3 > 0) projTxt = `Se il miglioramento continua (~${Math.abs(perWeek).toFixed(1)} s a settimana), tra <b>3 settimane</b> il miglior tempo sui ${dist} m potrebbe essere ~<b>${fT(proj3)}</b> e tra <b>4</b> ~<b>${fT(proj4)}</b> (ora ${fT(lastBest)}).`;
+  else if (reg && reg.slope > 0) projTxt = `Il trend recente è in <b>peggioramento</b>: senza aggiustamenti, tra 3-4 settimane i tempi rischiano di salire. Rivedi recupero e intensità.`;
+  else projTxt = `Tempi sostanzialmente stabili: per una previsione più netta servono altre sedute sui ${dist} m.`;
+  // --- consiglio lavoro vs intensità ---
+  let consiglio;
+  if (timeVer.dir === "up") consiglio = `✅ <b>Sta migliorando</b>: il lavoro attuale sui ${dist} m funziona — continua su questa linea, con piccoli aumenti graduali.`;
+  else if (timeVer.dir === "down") consiglio = `⚠️ <b>Tempi in calo</b>: occhio a fatica e recupero — valuta una settimana di scarico o recuperi più lunghi tra le ripetute.`;
+  else consiglio = volVer.dir === "up"
+    ? `🎯 <b>Plateau</b> coi tempi mentre il volume cresce → serve più <b>INTENSITÀ</b>: meno ripetute ma più veloci, con recuperi pieni (qualità prima della quantità).`
+    : `🎯 <b>Plateau</b>: alza lo stimolo → più <b>INTENSITÀ</b> (ripetute più veloci, recuperi completi) oppure, se la base è corta, più <b>LAVORO</b> (volume/ripetute).`;
+  const spiegazione = `<div class="card">
+    <p class="sez" style="margin-top:0">In parole</p>
+    <p class="et" style="margin:0 0 8px;line-height:1.5"><b>Tempi:</b> ${timeVer.dir === "up" ? "in miglioramento" : timeVer.dir === "down" ? "in peggioramento" : "stabili"} — miglior tempo da <b>${fT(primoBest)}</b> a <b>${fT(lastBest)}</b>.</p>
+    <p class="et" style="margin:0 0 8px;line-height:1.5"><b>Lavoro:</b> volume ${volVer.dir === "up" ? "in aumento" : volVer.dir === "down" ? "in calo" : "stabile"} (ultimo ${lastVol != null ? lastVol + " m" : "—"}).</p>
+    <p class="et" style="margin:0 0 8px;line-height:1.5"><b>Previsione:</b> ${projTxt}</p>
+    <p class="et" style="margin:0;line-height:1.5">${consiglio}</p>
+    <p class="et" style="margin:8px 0 0;color:var(--txt3)">Il massimale "vero" su questa distanza si vede in <b>gara</b>: qui si guarda come stanno andando le <b>ripetute</b> in allenamento.</p>
+  </div>`;
+  return verdetti + spiegazione;
 }
 
 // 6) PROFILO F-V SPRINT (Samozino-Morin 2016) — dai tempi parziali o da MySprint.

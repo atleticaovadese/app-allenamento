@@ -94,7 +94,7 @@ const MENU_COACH = [
     ["stima1rm", "Stima 1RM"], ["vel-target", "Velocità target"], ["ritmi-mezzo", "Ritmi mezzofondo"], ["test-lattato", "Test lattato"], ["critical-speed", "Velocità critica"], ["riepilogo-test", "Riepilogo test"], ["profilo-attrezzo", "Profilo attrezzo (lanci)"], ["traino", "Traino"],
     ["vbt", "Monitoraggio VBT"], ["guida-test", "Guida test mezzofondo"]] },
   { g: "Monitoraggio", ic: "◍", subs: [
-    ["screening", "Screening"], ["andamento-pista", "Andamento pista"], ["andamento-palestra", "Andamento palestra"], ["recap-palestra", "Recap palestra"], ["carico", "Carico e forma"], ["infortuni", "Infortuni"], ["prevenzione", "Prevenzione"], ["presenze", "Presenze"], ["diario-c", "Diario"]] },
+    ["screening", "Screening"], ["andamento-pista", "Andamento pista"], ["andamento-palestra", "Andamento palestra"], ["carico", "Carico e forma"], ["infortuni", "Infortuni"], ["prevenzione", "Prevenzione"], ["presenze", "Presenze"], ["diario-c", "Diario"]] },
   { g: "Librerie", ic: "▤", subs: [["lib-sala", "Sala"], ["lib-mobilita", "Mobilità"], ["lib-video", "Video"], ["lib-plio", "Pliometria"], ["esercizi-speciali", "Esercizi speciali"]] },
   { k: "gare", ic: "★", l: "Gare" },
   { k: "report", ic: "✉", l: "Report settimanale" },
@@ -969,7 +969,6 @@ function disegna() {
   else if (coach && S.vista === "fv") corpo = vistaProfiloFV();
   else if (coach && S.vista === "andamento-pista") corpo = vistaAndamentoPista();
   else if (coach && S.vista === "andamento-palestra") corpo = vistaAndamentoPalestra();
-  else if (coach && S.vista === "recap-palestra") corpo = vistaRecapPalestra();
   else if (coach && S.vista === "fv-sprint") corpo = vistaProfiloFVSprint();
   else if (coach && S.vista === "dropjump") corpo = vistaDropJump();
   else if (coach && S.vista === "cmj") corpo = vistaCMJ();
