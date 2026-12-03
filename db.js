@@ -43,6 +43,13 @@ async function accedi(email, password) {
   }
   try { await sb.rpc("collega_atleta"); } catch (e) { /* collega l'atleta al primo accesso se ha l'email impostata dal coach */ }
   await caricaDati();
+  if (typeof S !== "undefined" && S.accessoNegato) {
+    S.accessoNegato = false;
+    disegna();
+    if (btn) { btn.textContent = "Entra"; btn.disabled = false; }
+    mostraErroreLogin("Il tuo accesso non è più attivo: l'allenatore ha rimosso la tua scheda. Contatta la società.");
+    return;
+  }
   disegna();
 }
 
@@ -182,7 +189,8 @@ async function caricaDati() {
 
   // profilo dell'utente
   const { data: prof } = await sb.from("profilo").select("ruolo,societa_id,nome,super_admin").eq("id", user.id).single();
-  if (!prof) return;
+  // nessun profilo = accesso revocato (atleta eliminato) o mai collegato → NON entrare, mostra avviso
+  if (!prof) { try { await sb.auth.signOut(); } catch (e) { } if (typeof S !== "undefined") { S.utente = null; S.accessoNegato = true; } return; }
   S.utente = { id: user.id, ruolo: prof.ruolo, nome: prof.nome, societaId: prof.societa_id, societaMadre: prof.societa_id, email: user.email, superAdmin: !!prof.super_admin };
   S.curiosando = null;   // all'avvio non sto curiosando nessun'altra società
 
@@ -256,8 +264,12 @@ async function caricaDati() {
   // se ha fatto login un atleta, aggancio il suo atletaId
   if (prof.ruolo === "atleta") {
     const mio = (atl || []).find(a => a.profilo_id === user.id);
-    if (mio) S.utente.atletaId = mio.id;
-    else if (DEMO.atleti[0]) S.utente.atletaId = DEMO.atleti[0].id;
+    if (!mio) {
+      // nessuna scheda atleta collegata (rimosso dall'allenatore): NON mostrare i dati di un altro atleta
+      try { await sb.auth.signOut(); } catch (e) { }
+      S.utente = null; S.accessoNegato = true; return;
+    }
+    S.utente.atletaId = mio.id;
     // primo accesso / profilo incompleto → avvia l'onboarding: apri subito "I miei dati"
     const a = DEMO.atleti.find(x => x.id === S.utente.atletaId);
     if (a && profiloIncompleto(a) && typeof apriModificaDati === "function") { S.onboarding = "dati"; apriModificaDati(a.id); }
@@ -836,8 +848,12 @@ function _bloccatoStop(id) { if (atletaBloccato(id)) { alert("🔒 Scheda blocca
 async function eliminaAtleta(atletaId) {
   if (_bloccatoStop(atletaId)) return false;
   if (haDB() && atletaId && !String(atletaId).startsWith("loc")) {
+    let profId = null;
+    try { const { data: row } = await sb.from("atleta").select("profilo_id").eq("id", atletaId).single(); profId = row && row.profilo_id; } catch (e) { }
     const { error } = await sb.from("atleta").delete().eq("id", atletaId);
     if (error) { alert("Errore nell'eliminazione: " + error.message); return false; }
+    // revoca anche l'ACCESSO: elimina il profilo collegato (l'account non entra più; se lo riaggiungi, al login si ri-collega da solo)
+    if (profId) { try { await sb.from("profilo").delete().eq("id", profId); } catch (e) { } }
   }
   DEMO.atleti = (DEMO.atleti || []).filter(a => a.id !== atletaId);
   if (DEMO.mon) delete DEMO.mon[atletaId];

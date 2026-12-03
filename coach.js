@@ -848,7 +848,7 @@ function vistaAtletaDettaglio() {
 }
 async function eliminaAtletaUI(id) {
   const a = DEMO.atleti.find(x => x.id === id);
-  if (!confirm(`Eliminare ${a ? a.nome : "l'atleta"} e tutti i suoi dati (PB, massimali, test, infortuni)? Non è reversibile.`)) return;
+  if (!confirm(`Eliminare ${a ? a.nome : "l'atleta"} e tutti i suoi dati (PB, massimali, test, infortuni)?${a && a.haAccesso ? "\nVerrà rimosso anche il suo ACCESSO: non potrà più entrare nell'app." : ""}\nNon è reversibile.`)) return;
   if (typeof eliminaAtleta === "function") { const ok = await eliminaAtleta(id); if (ok) { S.atletaSel = null; S.vista = "atleti"; disegna(); window.scrollTo(0, 0); } }
 }
 async function cambiaEmailAtleta(id) {
