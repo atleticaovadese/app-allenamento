@@ -44,10 +44,13 @@ async function accedi(email, password) {
   try { await sb.rpc("collega_atleta"); } catch (e) { /* collega l'atleta al primo accesso se ha l'email impostata dal coach */ }
   await caricaDati();
   if (typeof S !== "undefined" && S.accessoNegato) {
+    const sosp = S.accessoNegato === "sospeso";
     S.accessoNegato = false;
     disegna();
     if (btn) { btn.textContent = "Entra"; btn.disabled = false; }
-    mostraErroreLogin("Il tuo accesso non è più attivo: l'allenatore ha rimosso la tua scheda. Contatta la società.");
+    mostraErroreLogin(sosp
+      ? "Il tuo accesso è stato sospeso dall'allenatore. Contatta la società per riattivarlo."
+      : "Il tuo accesso non è più attivo: l'allenatore ha rimosso la tua scheda. Contatta la società.");
     return;
   }
   disegna();
@@ -196,7 +199,7 @@ async function caricaDati() {
 
   // atleti + schede
   const { data: atl } = await sb.from("atleta")
-    .select("id,nome,disciplina,specialita,email,profilo_id,bloccato,categoria,data_nascita,gamba_stacco,altezza_cm,peso_kg,pb(id,distanza,tempo,data,stagione,obiettivo,origine,vento),massimale(id,esercizio,kg,data,note),test(id,nome,valore,unita,data)")
+    .select("id,nome,disciplina,specialita,email,profilo_id,bloccato,sospeso,categoria,data_nascita,gamba_stacco,altezza_cm,peso_kg,pb(id,distanza,tempo,data,stagione,obiettivo,origine,vento),massimale(id,esercizio,kg,data,note),test(id,nome,valore,unita,data)")
     .order("creato_il");
 
   const nuoviMon = {}, nuoviDiari = {}, nuovaDaFare = {};
@@ -218,7 +221,7 @@ async function caricaDati() {
     if (_DAFARE_DEMO[a.nome]) nuovaDaFare[a.id] = _DAFARE_DEMO[a.nome];
     return {
       id: a.id, nome: a.nome, disciplina: a.disciplina, specialita: a.specialita,
-      email: a.email || "", haAccesso: !!a.profilo_id, bloccato: !!a.bloccato, dataNascita: a.data_nascita || "",
+      email: a.email || "", haAccesso: !!a.profilo_id, bloccato: !!a.bloccato, sospeso: !!a.sospeso, dataNascita: a.data_nascita || "",
       presenzeMese: pres.mese, presenzeStagione: pres.stag,
       test: salti.slice(0, 3).map(([n, v, u]) => [n, v + " " + u, ""]),
       pb: pb.map(p => [p[0], p[1]]), massimali: massimali.map(m => [m[0], m[1]]),
@@ -268,6 +271,11 @@ async function caricaDati() {
       // nessuna scheda atleta collegata (rimosso dall'allenatore): NON mostrare i dati di un altro atleta
       try { await sb.auth.signOut(); } catch (e) { }
       S.utente = null; S.accessoNegato = true; return;
+    }
+    if (mio.sospeso) {
+      // accesso SOSPESO dall'allenatore: scheda e dati restano, ma non entra finché non lo riattiva
+      try { await sb.auth.signOut(); } catch (e) { }
+      S.utente = null; S.accessoNegato = "sospeso"; return;
     }
     S.utente.atletaId = mio.id;
     // primo accesso / profilo incompleto → avvia l'onboarding: apri subito "I miei dati"
@@ -838,6 +846,16 @@ async function impostaEmailAtleta(atletaId, email) {
     if (error) { alert("Errore: " + error.message); return false; }
   }
   const a = _atl(atletaId); if (a) a.email = em;
+  return true;
+}
+// SOSPENDI / RIATTIVA l'accesso di un atleta: blocca (o sblocca) il login tenendo scheda e dati.
+async function sospendiAccessoAtleta(atletaId, sospeso) {
+  if (_bloccatoStop(atletaId)) return false;
+  if (haDB() && atletaId && !String(atletaId).startsWith("loc")) {
+    const { error } = await sb.from("atleta").update({ sospeso: !!sospeso }).eq("id", atletaId);
+    if (error) { alert("Errore: " + error.message); return false; }
+  }
+  const a = _atl(atletaId); if (a) a.sospeso = !!sospeso;
   return true;
 }
 // scheda bloccata (esempio dimostrativo, sola lettura): non modificabile né cancellabile

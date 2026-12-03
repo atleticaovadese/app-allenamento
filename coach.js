@@ -844,7 +844,17 @@ function vistaAtletaDettaglio() {
     </div>
   </div>
 
+  ${a.haAccesso && a.sospeso ? `<div class="card" style="border-color:rgba(230,168,60,.5);background:rgba(230,168,60,.08)"><p class="et" style="margin:0;color:var(--ambra,#e6a83c)">⏸ <b>Accesso sospeso</b>: ${a.nome} non può entrare nell'app. La scheda e i dati restano. Riattivalo quando vuoi.</p></div>` : ""}
+  ${a.haAccesso ? `<button class="btn btn-2" style="margin-bottom:11px;${a.sospeso ? "color:var(--verde);border-color:rgba(124,194,67,.45)" : "color:var(--ambra,#e6a83c);border-color:rgba(230,168,60,.45)"}" onclick="sospendiAccessoUI('${a.id}')">${a.sospeso ? "▶ Riattiva accesso" : "⏸ Sospendi accesso (tieni la scheda)"}</button>` : ""}
   <button class="btn btn-2" style="color:var(--rosso);border-color:rgba(255,107,107,.4)" onclick="eliminaAtletaUI('${a.id}')">🗑 Elimina atleta</button>`;
+}
+async function sospendiAccessoUI(id) {
+  const a = DEMO.atleti.find(x => x.id === id); if (!a) return;
+  const nuovo = !a.sospeso;
+  if (!confirm(nuovo
+    ? `Sospendere l'accesso di ${a.nome}? Non potrà più entrare nell'app, ma la sua scheda e i suoi dati restano. Potrai riattivarlo quando vuoi.`
+    : `Riattivare l'accesso di ${a.nome}? Potrà di nuovo entrare nell'app.`)) return;
+  if (typeof sospendiAccessoAtleta === "function") { const ok = await sospendiAccessoAtleta(id, nuovo); if (ok) { disegna(); window.scrollTo(0, 0); } }
 }
 async function eliminaAtletaUI(id) {
   const a = DEMO.atleti.find(x => x.id === id);
