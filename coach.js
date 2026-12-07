@@ -2181,6 +2181,27 @@ function copiaAgSuTutte(aid) {
   for (let w = 0; w < nSett; w++) { if (w !== s.wk) { g[w] = JSON.parse(JSON.stringify(src)); if (typeof _coachPrendeSlot === "function") _coachPrendeSlot(aid, s.tipo, gk, w); } }
   _agSalva(); disegna();
 }
+// dalla tendina "⧉ copia su…": "all" = tutte; un numero = copia QUESTA settimana fino alla settimana scelta (in avanti)
+function copiaAgScegli(aid, val) {
+  if (val === "" || val == null) { disegna(); return; }
+  if (val === "all") { copiaAgSuTutte(aid); return; }
+  copiaAgFinoA(aid, Number(val));
+}
+// copia la settimana corrente sulle settimane successive, fino a toWk (incluso, indici 0-based)
+function copiaAgFinoA(aid, toWk) {
+  toWk = Number(toWk);
+  const s = S.adattaGruppo, gk = _agGK(), nSett = _agNSett();
+  if (!(toWk > s.wk)) { disegna(); return; }
+  if (toWk >= nSett) toWk = nSett - 1;
+  const src = _agEnsure(aid);
+  if (!src.length) { alert("Nessuna riga da copiare in questa settimana."); return; }
+  const nomeA = (DEMO.atleti.find(x => x.id === aid) || {}).nome || "questo atleta";
+  const quante = toWk - s.wk;
+  if (typeof confirm === "function" && !confirm(`Copiare la Settimana ${s.wk + 1} di ${nomeA} sulle ${quante === 1 ? "prossima settimana" : "prossime " + quante + " settimane"} (fino alla Settimana ${toWk + 1})?\nSostituisce il loro contenuto.`)) { disegna(); return; }
+  const g = DEMO.overrideContenuto[aid][s.tipo][gk];
+  for (let w = s.wk + 1; w <= toWk; w++) { g[w] = JSON.parse(JSON.stringify(src)); if (typeof _coachPrendeSlot === "function") _coachPrendeSlot(aid, s.tipo, gk, w); }
+  _agSalva(); disegna();
+}
 // copia nella settimana corrente le righe della settimana PRECEDENTE (per un atleta): riporta lo stesso lavoro/carico,
 // poi basta ritoccare i pesi. Riempie davvero le caselle (non è il grigio automatico). Niente da fare nella settimana 1.
 function copiaAgDaPrec(aid) {
@@ -2348,6 +2369,9 @@ function vistaAdattaGruppo() {
         ? `<span class="et" style="color:#b45309">◆ programma personale${hasOv ? " · ✏️ ritoccato" : ""}</span>`
         : (hasOv ? `<span class="et" style="color:var(--blu)">✏️ personalizzato</span>` : `<span class="et" style="color:var(--txt3)">come il madre</span>`);
       const stile = pers ? ' style="border-color:rgba(240,168,60,.55);background:rgba(240,168,60,.06)"' : "";
+      const _nS = (typeof _agNSett === "function") ? _agNSett() : 4;
+      let _fwd = ""; for (let k = s.wk + 1; k < _nS; k++) _fwd += `<option value="${k}">fino alla Sett. ${k + 1}</option>`;
+      const copiaSel = `<select class="ag-copia" onchange="copiaAgScegli('${a.id}',this.value);this.value='';" title="Copia questa settimana su più settimane del giorno"><option value="">⧉ copia su…</option><option value="all">tutte le settimane</option>${_fwd}</select>`;
       return `<div class="card"${stile}>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap">
           <p style="font-weight:600;font-size:14px;margin:0">${a.nome} ${badge}</p>
@@ -2355,7 +2379,7 @@ function vistaAdattaGruppo() {
             ${s.wk > 0 ? (s.tipo === "palestra"
               ? `<button class="btn btn-2" style="width:auto;padding:5px 9px;font-size:12px" onclick="copiaAgPesi('${a.id}')" title="Copia i PESI della settimana precedente, solo dove non c'è %. Serie, rip. e % non si toccano.">📋 copia pesi ←</button>`
               : `<button class="btn btn-2" style="width:auto;padding:5px 9px;font-size:12px" onclick="copiaAgDaPrec('${a.id}')" title="Riporta qui il lavoro della settimana precedente, poi ritocca">📋 ← sett. prec.</button>`) : ""}
-            <button class="btn btn-2" style="width:auto;padding:5px 9px;font-size:12px" onclick="copiaAgSuTutte('${a.id}')" title="Copia questa settimana su tutte le settimane del giorno">⧉ su tutte</button>
+            ${copiaSel}
             ${hasOv ? `<button class="btn btn-2" style="width:auto;padding:5px 9px;font-size:12px" onclick="ripristinaAg('${a.id}')">↺ ${pers ? "suo prog." : "madre"}</button>` : ""}
           </div>
         </div>${tabFn(a)}</div>`;
@@ -2366,7 +2390,7 @@ function vistaAdattaGruppo() {
   }
   const notaPal = (canEdit && sch.length) ? `<p class="et" style="margin:0 0 4px;color:var(--txt3)">💡 ${s.tipo === "palestra"
     ? `Con <b>«📋 copia pesi ←»</b> (dalla Settimana 2) riporti i <b>pesi</b> della settimana prima <b>solo dove non c'è la %</b> (la % resta calcolata dal madre; serie e ripetizioni non si toccano): poi ti basta <b>alzare i carichi</b>.`
-    : `Con <b>«📋 ← sett. prec.»</b> (dalla Settimana 2) riporti il lavoro della settimana prima, poi ritocchi.`} «⧉ su tutte» copia la settimana su tutte.</p>` : "";
+    : `Con <b>«📋 ← sett. prec.»</b> (dalla Settimana 2) riporti il lavoro della settimana prima, poi ritocchi.`} Con <b>«⧉ copia su…»</b> scegli se copiare questa settimana su <b>tutte</b> o solo fino a una certa settimana.</p>` : "";
   const copiaTuttiBtn = (canEdit && sch.length && s.wk > 0) ? `<button class="btn btn-2" style="width:auto;padding:6px 11px;font-size:12px;margin-top:8px" onclick="${s.tipo === "palestra" ? "copiaAgPesiTutti()" : "copiaAgDaPrecTutti()"}" title="${s.tipo === "palestra" ? "Copia i pesi (senza %) della settimana precedente, per tutti gli atleti" : "Riporta la settimana precedente in questa, per tutti gli atleti"}">📋 ${s.tipo === "palestra" ? `Copia i pesi della Settimana ${s.wk} in tutti` : `Copia la Settimana ${s.wk} in tutti`} → poi ritocco</button>` : "";
   return `<button class="indietro" onclick="vai('adatta')">‹ Indietro</button>
     <div class="card"><h3>Adatta di gruppo</h3>

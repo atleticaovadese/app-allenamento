@@ -255,12 +255,71 @@ const CORE_FALLBACK = ["Plank / Side plank", "Hollow hold", "Dead bug", "Bird do
 // dlId: id del <datalist> condiviso (uno per lista, da inserire una volta nella pagina/foglio). onCommitJS usa this.value.
 function _campoEsercizio(valore, dlId, onCommitJS, style) {
   const v = String(valore == null ? "" : valore).replace(/"/g, "&quot;");
-  return `<input list="${dlId}" value="${v}" placeholder="scrivi o scegli…" autocomplete="off" spellcheck="false" onchange="${onCommitJS}" style="${style || ""}">`;
+  // autocomplete CUSTOM (niente <datalist> nativo: su telefono non si vede bene). La tendina filtrata esce scrivendo.
+  return `<input class="ac-in" value="${v}" placeholder="scrivi o scegli…" autocomplete="off" spellcheck="false" data-ac="${dlId}" oninput="_acShow(this)" onfocus="_acShow(this)" onkeydown="_acKey(event,this)" onblur="_acBlur(this)" onchange="${onCommitJS}" style="${style || ""}">`;
 }
 function _datalistEsercizi(dlId, nomi) {
-  const esc = x => String(x).replace(/"/g, "&quot;"), seen = {}, opt = [];
-  (nomi || []).forEach(n => { const k = String(n); if (n && !seen[k]) { seen[k] = 1; opt.push(`<option value="${esc(n)}"></option>`); } });
-  return `<datalist id="${dlId}">${opt.join("")}</datalist>`;
+  // registra i nomi per l'autocomplete custom (la tendina si costruisce da qui, non dal <datalist>)
+  const seen = {}, clean = [];
+  (nomi || []).forEach(n => { const k = String(n); if (n && !seen[k]) { seen[k] = 1; clean.push(String(n)); } });
+  try { if (typeof window !== "undefined") { window._acLists = window._acLists || {}; window._acLists[dlId] = clean; } } catch (e) { }
+  return "";   // niente <datalist> nativo
+}
+// ---------- Autocomplete esercizi: tendina filtrata mentre scrivi, comoda da toccare sul telefono ----------
+function _acBox() {
+  let b = document.getElementById("ac-box");
+  if (!b) {
+    b = document.createElement("div"); b.id = "ac-box"; b.className = "ac-box"; b.style.display = "none";
+    document.body.appendChild(b);
+    window.addEventListener("scroll", _acHide, true);
+    window.addEventListener("resize", _acHide);
+  }
+  return b;
+}
+function _acHide() { const b = document.getElementById("ac-box"); if (b) b.style.display = "none"; if (typeof window !== "undefined") window._acInput = null; }
+function _acBlur() { setTimeout(_acHide, 220); }   // ritardo: lascia il tempo al tocco sulla voce
+function _acShow(input) {
+  try {
+    const names = (window._acLists && window._acLists[input.getAttribute("data-ac")]) || [];
+    if (!names.length) return;
+    const q = String(input.value || "").trim().toLowerCase();
+    let m = names;
+    if (q) { const st = [], inc = []; names.forEach(n => { const l = n.toLowerCase(); if (l.indexOf(q) === 0) st.push(n); else if (l.indexOf(q) >= 0) inc.push(n); }); m = st.concat(inc); }
+    m = m.slice(0, 40);
+    if (!m.length) { _acHide(); return; }
+    window._acInput = input; window._acActive = 0;
+    const b = _acBox();
+    b.innerHTML = m.map((n, i) => `<div class="ac-opt${i === 0 ? " on" : ""}" data-v="${String(n).replace(/"/g, "&quot;")}" onmousedown="_acPick(event)">${String(n).replace(/</g, "&lt;")}</div>`).join("");
+    const r = input.getBoundingClientRect();
+    b.style.left = Math.round(r.left) + "px";
+    b.style.top = Math.round(r.bottom + 2) + "px";
+    b.style.minWidth = Math.round(r.width) + "px";
+    b.style.display = "block";
+  } catch (e) { }
+}
+function _acPick(ev) {
+  if (ev && ev.preventDefault) ev.preventDefault();   // mousedown: non far perdere il focus prima del commit
+  const el = ev.currentTarget || ev.target;
+  const name = el ? (el.getAttribute("data-v") || el.textContent) : null;
+  const input = window._acInput; _acHide();
+  if (input && name != null) { input.value = name; if (typeof input.onchange === "function") input.onchange.call(input); }
+}
+function _acKey(ev, input) {
+  const b = document.getElementById("ac-box");
+  if (!b || b.style.display === "none") return;
+  const opts = b.querySelectorAll(".ac-opt");
+  if (ev.key === "Escape") { _acHide(); return; }
+  if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+    ev.preventDefault();
+    let a = (window._acActive || 0) + (ev.key === "ArrowDown" ? 1 : -1);
+    if (a < 0) a = opts.length - 1; if (a >= opts.length) a = 0;
+    window._acActive = a;
+    opts.forEach((o, i) => o.classList.toggle("on", i === a));
+    if (opts[a]) opts[a].scrollIntoView({ block: "nearest" });
+  } else if (ev.key === "Enter") {
+    const a = window._acActive || 0;
+    if (opts[a]) { ev.preventDefault(); input.value = opts[a].getAttribute("data-v"); _acHide(); if (typeof input.onchange === "function") input.onchange.call(input); }
+  }
 }
 
 function _coreLibVoci() {

@@ -210,6 +210,11 @@ textarea:focus{outline:2px solid var(--blu);outline-offset:-1px}
 .rp-down{background:rgba(255,107,107,.16);color:var(--rosso,#ff6b6b)}
 .rp-flat{background:rgba(230,168,60,.16);color:var(--ambra,#e6a83c)}
 .rp-na{background:var(--line);color:var(--txt3)}
+/* Autocomplete esercizi (tendina filtrata, mobile-friendly) */
+.ac-box{position:fixed;z-index:9999;max-height:260px;max-width:86vw;overflow-y:auto;overflow-x:hidden;background:var(--card2,#232329);border:1px solid var(--line2,#3a3a44);border-radius:11px;box-shadow:0 14px 34px rgba(0,0,0,.5);padding:5px;-webkit-overflow-scrolling:touch}
+.ac-opt{padding:11px 13px;font-size:15px;line-height:1.2;border-radius:8px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--txt)}
+.ac-opt.on,.ac-opt:active{background:var(--blu,#4d8df0);color:#fff}
+.ag-copia{width:auto;padding:5px 9px;font-size:12px;border:1px solid var(--line2,#3a3a44);border-radius:9px;background:var(--card2);color:var(--txt)}
 .cl-selck{width:21px;height:21px;flex:none;accent-color:#2f6fd6;margin:0;cursor:pointer}
 .cl-rowc-n{flex:1;min-width:0;font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cl-rowc-n-rip{font-size:11px;color:var(--txt3);font-weight:400;margin-left:5px}
