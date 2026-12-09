@@ -224,14 +224,31 @@ function _wrapCardAlterEgoSVG(st, livello) {
   const titolo = haLv ? nomi[livello - 1] : "Carta ancora da scoprire";
   const ris = _wrapRisultato(st);
   const col = !haLv ? "#9fb3cc" : (livello <= 2 ? "url(#sgGold)" : (livello <= 4 ? "url(#sgAccent)" : "#e7ecf5"));
+  const ring = livello <= 2 ? "url(#sgGold)" : "url(#sgAccent)";
   const discLbl = st.gruppo === "lanci" ? "LANCI" : st.gruppo === "mezzo" ? "MEZZOFONDO" : "VELOCITÀ";
+  const foto = (typeof fotoAtleta === "function") ? fotoAtleta(st.a.id) : "";
+  // blocco in alto: FOTO dell'atleta (col badge livello) se c'è, altrimenti il cerchio LIVELLO
+  let blocco, nameY;
+  if (foto) {
+    const cx = 540, cy = 560, r = 158, bx = cx + 112, by = cy + 112;
+    blocco = `<clipPath id="wfoto"><circle cx="${cx}" cy="${cy}" r="${r}"/></clipPath>
+      <circle cx="${cx}" cy="${cy}" r="${r + 7}" fill="none" stroke="${ring}" stroke-width="7" stroke-opacity=".9"/>
+      <image clip-path="url(#wfoto)" x="${cx - r}" y="${cy - r}" width="${r * 2}" height="${r * 2}" preserveAspectRatio="xMidYMid slice" xlink:href="${foto}" href="${foto}"/>
+      ${haLv ? `<circle cx="${bx}" cy="${by}" r="58" fill="#0a0c12" stroke="${ring}" stroke-width="5"/><text x="${bx}" y="${by + 20}" font-family="Arial" font-size="58" font-weight="800" fill="#fff" text-anchor="middle">${livello}</text>`
+        : `<circle cx="${bx}" cy="${by}" r="52" fill="#0a0c12" stroke="#9fb3cc" stroke-width="4"/><text x="${bx}" y="${by + 18}" font-size="48" text-anchor="middle">🔒</text>`}
+      ${haLv ? `<text x="${cx}" y="${cy - r - 20}" font-family="Arial" font-size="30" fill="#cfd6e2" text-anchor="middle" letter-spacing="3">LIVELLO ${livello}</text>` : ""}`;
+    nameY = 860;
+  } else {
+    blocco = haLv ? `<circle cx="540" cy="640" r="150" fill="none" stroke="${ring}" stroke-width="5" stroke-opacity=".7"/>
+      <text x="540" y="600" font-family="Arial" font-size="40" fill="#cfd6e2" text-anchor="middle">LIVELLO</text>
+      <text x="540" y="730" font-family="Arial" font-size="150" font-weight="800" fill="#fff" text-anchor="middle">${livello}</text>`
+      : `<text x="540" y="650" font-family="Arial" font-size="120" text-anchor="middle">🔒</text>`;
+    nameY = 980;
+  }
   const inner = `
     <text x="64" y="300" font-family="Arial" font-size="34" font-weight="600" fill="#9fb3cc" letter-spacing="2">IL TUO ALTER EGO · ${discLbl}</text>
-    ${haLv ? `<circle cx="540" cy="640" r="150" fill="none" stroke="${livello <= 2 ? "url(#sgGold)" : "url(#sgAccent)"}" stroke-width="5" stroke-opacity=".7"/>
-      <text x="540" y="600" font-family="Arial" font-size="40" fill="#cfd6e2" text-anchor="middle">LIVELLO</text>
-      <text x="540" y="730" font-family="Arial" font-size="150" font-weight="800" fill="#fff" text-anchor="middle">${livello}</text>` :
-      `<text x="540" y="650" font-family="Arial" font-size="120" text-anchor="middle">🔒</text>`}
-    <text x="540" y="980" font-family="Arial" font-size="${titolo.length > 24 ? 52 : 64}" font-weight="800" fill="${col}" text-anchor="middle">${esc(titolo).replace(/(.{1,26})(\s|$)/g, '<tspan x="540" dy="70">$1</tspan>')}</text>
+    ${blocco}
+    <text x="540" y="${nameY}" font-family="Arial" font-size="${titolo.length > 24 ? 52 : 64}" font-weight="800" fill="${col}" text-anchor="middle">${esc(titolo).replace(/(.{1,26})(\s|$)/g, '<tspan x="540" dy="70">$1</tspan>')}</text>
     ${ris ? `<rect x="64" y="1300" width="952" height="150" rx="22" fill="#ffffff" fill-opacity=".06" stroke="#ffffff" stroke-opacity=".14"/>
       <text x="540" y="1392" font-family="Arial" font-size="34" font-weight="700" fill="#fff" text-anchor="middle">${esc(ris)}</text>` :
       `<text x="540" y="1392" font-family="Arial" font-size="28" fill="#9fb3cc" text-anchor="middle">${haLv ? "" : "Imposta il livello dal pannello per svelare la carta."}</text>`}
