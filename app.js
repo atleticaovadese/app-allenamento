@@ -70,6 +70,7 @@ const MENU_ATLETA = [
   { k: "calendario", ic: "▦", l: "Calendario" },
   { k: "svolti", ic: "✓", l: "Allenamenti svolti" },
   { k: "andamento", ic: "📈", l: "Il mio andamento" },
+  { k: "import-fc", ic: "❤️", l: "Frequenza cardiaca" },
   { k: "diario", ic: "✎", l: "Diario" },
   { k: "gare", ic: "★", l: "Gare" },
   { g: "Librerie", ic: "▤", subs: [["lib-sala", "Sala"], ["lib-mobilita", "Mobilità"], ["lib-video", "Video"], ["lib-plio", "Pliometria"]] },
@@ -94,7 +95,7 @@ const MENU_COACH = [
     ["stima1rm", "Stima 1RM"], ["vel-target", "Velocità target"], ["ritmi-mezzo", "Ritmi mezzofondo"], ["test-lattato", "Test lattato"], ["critical-speed", "Velocità critica"], ["riepilogo-test", "Riepilogo test"], ["profilo-attrezzo", "Profilo attrezzo (lanci)"], ["traino", "Traino"],
     ["vbt", "Monitoraggio VBT"], ["guida-test", "Guida test mezzofondo"]] },
   { g: "Monitoraggio", ic: "◍", subs: [
-    ["screening", "Screening"], ["andamento-pista", "Andamento pista"], ["andamento-palestra", "Andamento palestra"], ["carico", "Carico e forma"], ["infortuni", "Infortuni"], ["prevenzione", "Prevenzione"], ["presenze", "Presenze"], ["diario-c", "Diario"]] },
+    ["screening", "Screening"], ["andamento-pista", "Andamento pista"], ["andamento-palestra", "Andamento palestra"], ["import-fc", "Frequenza cardiaca (import)"], ["carico", "Carico e forma"], ["infortuni", "Infortuni"], ["prevenzione", "Prevenzione"], ["presenze", "Presenze"], ["diario-c", "Diario"]] },
   { g: "Librerie", ic: "▤", subs: [["lib-sala", "Sala"], ["lib-mobilita", "Mobilità"], ["lib-video", "Video"], ["lib-plio", "Pliometria"], ["esercizi-speciali", "Esercizi speciali"]] },
   { k: "gare", ic: "★", l: "Gare" },
   { k: "wrapped", ic: "🎉", l: "Metis Wrapped" },
@@ -972,6 +973,7 @@ function disegna() {
   else if (coach && S.vista === "andamento-pista") corpo = vistaAndamentoPista();
   else if (coach && S.vista === "andamento-palestra") corpo = vistaAndamentoPalestra();
   else if (coach && S.vista === "wrapped" && typeof vistaWrapped === "function") corpo = vistaWrapped();
+  else if (S.vista === "import-fc" && typeof vistaImportFc === "function") corpo = vistaImportFc();
   else if (coach && S.vista === "fv-sprint") corpo = vistaProfiloFVSprint();
   else if (coach && S.vista === "dropjump") corpo = vistaDropJump();
   else if (coach && S.vista === "cmj") corpo = vistaCMJ();
