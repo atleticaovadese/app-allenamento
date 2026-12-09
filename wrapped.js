@@ -132,10 +132,17 @@ function _wrapInterp(x, r1, r10, dir) {   // r1 = riferimento livello 1 (top), r
   return Math.max(1, Math.min(10, Math.round(1 + f * 9)));
 }
 // livello Carta 2: 1) manuale (override) · 2) soglie assolute del tecnico · 3) relativo al gruppo (≥3 pari) · else 0 (da scoprire)
-function _wrapLivelloCalc(st) {
+// livello pseudo-casuale ma STABILE per atleta+stagione (non cambia a ogni apertura)
+function _wrapLvAuto(aid) {
+  const seed = String(aid) + "|" + (typeof _wrapSeasonStart === "function" ? _wrapSeasonStart() : "");
+  let h = 0; for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
+  return (h % 10) + 1;   // 1..10
+}
+// auto=true (vista ATLETA): se non c'è niente da cui ricavare il livello, lo svela comunque (a caso, stabile).
+function _wrapLivelloCalc(st, auto) {
   const a = st.a;
   const man = _wrapLv(a.id); if (man >= 1 && man <= 10) return { livello: man, fonte: "manuale" };
-  const ev = _wrapEvento(st); if (!ev) return { livello: 0, fonte: null, ev: null };
+  const ev = _wrapEvento(st); if (!ev) return auto ? { livello: _wrapLvAuto(a.id), fonte: "auto", ev: null } : { livello: 0, fonte: null, ev: null };
   const cat = _wrapCategoria(a), sex = _wrapSesso(a);
   const key = ev.disc + "|" + sex + "|" + cat + "|" + ev.evento;
   const sg = DEMO.wrapSoglie && DEMO.wrapSoglie[key];
@@ -148,7 +155,7 @@ function _wrapLivelloCalc(st) {
     const best = ev.dir === "down" ? mn : mx, worst = ev.dir === "down" ? mx : mn;
     if (best !== worst) return { livello: _wrapInterp(ev.risultato, best, worst, ev.dir), fonte: "gruppo", key, ev };
   }
-  return { livello: 0, fonte: null, key, ev };
+  return auto ? { livello: _wrapLvAuto(a.id), fonte: "auto", key, ev } : { livello: 0, fonte: null, key, ev };
 }
 function setWrapSoglia(key, l1, l10) {
   DEMO.wrapSoglie = DEMO.wrapSoglie || {};
@@ -354,7 +361,7 @@ function vistaWrappedAtleta() {
   const aid = S.utente && S.utente.atletaId;
   const st = aid ? _wrapStats(aid) : null;
   if (!st || !_wrapVisibile()) return `<button class="indietro" onclick="vai('oggi')">‹ Oggi</button><div class="card"><h3>🎉 Metis Wrapped</h3><p class="et">Il tuo Wrapped non è disponibile.</p></div>`;
-  const lv = _wrapLivelloCalc(st).livello;
+  const lv = _wrapLivelloCalc(st, true).livello;
   const intro = `<div class="card" style="background:linear-gradient(135deg,#7b3fe4,#4d8df0);color:#fff;border:0"><h3 style="color:#fff;margin:0">🎉 Il tuo Metis Wrapped</h3><p class="et" style="color:#fff;opacity:.92;margin-top:3px">La tua stagione ${st.start.slice(0, 4)}/${Number(st.start.slice(0, 4)) + 1}. Disponibile fino al 31 dicembre.</p></div>`;
   const c1 = `<div class="card"><p class="sez" style="margin-top:0">La tua presenza</p><div style="max-width:320px;margin:0 auto 10px;border-radius:16px;overflow:hidden;box-shadow:0 10px 28px rgba(0,0,0,.45)">${_wrapCardPresenzaSVG(st)}</div><button class="btn" onclick="wrapCondividiAtleta('presenza')">📲 Condividi</button></div>`;
   const c2 = `<div class="card"><p class="sez" style="margin-top:0">Il tuo alter ego</p><div style="max-width:320px;margin:0 auto 10px;border-radius:16px;overflow:hidden;box-shadow:0 10px 28px rgba(0,0,0,.45)">${_wrapCardAlterEgoSVG(st, lv)}</div><button class="btn" onclick="wrapCondividiAtleta('ego')">📲 Condividi</button></div>`;
@@ -362,7 +369,7 @@ function vistaWrappedAtleta() {
 }
 function wrapCondividiAtleta(quale) {
   const aid = S.utente && S.utente.atletaId; const st = aid ? _wrapStats(aid) : null; if (!st) return;
-  const svg = quale === "ego" ? _wrapCardAlterEgoSVG(st, _wrapLivelloCalc(st).livello) : _wrapCardPresenzaSVG(st);
+  const svg = quale === "ego" ? _wrapCardAlterEgoSVG(st, _wrapLivelloCalc(st, true).livello) : _wrapCardPresenzaSVG(st);
   _wrapShare(svg, "metis-wrapped-" + (quale === "ego" ? "alterego" : "presenza"));
 }
 // banner per la schermata "Oggi" dell'atleta (link al Wrapped), finché è nel periodo (fino al 31 dic)
