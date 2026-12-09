@@ -348,6 +348,7 @@ function vistaOggi() {
       </div>`;
 
   return `
+  ${typeof wrapBannerAtleta === "function" ? wrapBannerAtleta() : ""}
   ${cardOggi}
   ${typeof _bannerCoda === "function" ? _bannerCoda() : ""}
   ${typeof _bottoneNotifiche === "function" ? _bottoneNotifiche() : ""}
@@ -994,6 +995,7 @@ function disegna() {
   else if (!coach && S.vista === "presenze") corpo = vistaPresenze();
   else if (!coach && S.vista === "impostazioni") corpo = vistaImpostazioni();
   else if (!coach && S.vista === "andamento") corpo = vistaAndamentoAtleta();
+  else if (!coach && S.vista === "wrapped" && typeof vistaWrappedAtleta === "function") corpo = vistaWrappedAtleta();
   else if (LIB[S.vista]) corpo = vistaLibreria(LIB[S.vista][0], LIB[S.vista][1]);
   else if (S.vista === "lib-video") corpo = vistaLibreriaVideo();
   else if (S.vista === "gare") corpo = vistaGare();

@@ -95,9 +95,72 @@ const WRAP_LIVELLI = {
 };
 function _wrapSesso(a) {
   if (wrapState.sesso) return wrapState.sesso;
-  // inferenza: dal profilo pista del gruppo (contiene "F") se c'è, altrimenti M
+  if (DEMO.atletaSesso && DEMO.atletaSesso[a.id]) { const s = String(DEMO.atletaSesso[a.id]).toUpperCase(); if (s === "M" || s === "F") return s; }   // sesso impostato dal coach
   try { const g = (typeof gruppoDi === "function") ? gruppoDi(a) : "vel"; const prog = (typeof pistaDi === "function") ? pistaDi(g) : null; const prof = prog && prog.profilo; if (prof && /F/.test(prof)) return "F"; } catch (e) { }
   return "M";
+}
+function _wrapCategoria(a) { return (a.scheda && a.scheda.anagrafica && a.scheda.anagrafica.categoria) || "—"; }
+// miglior risultato di un atleta su un evento (gara se c'è, riserva: stagione). tempo per corse, misura per lanci.
+function _wrapRisBest(a, disc, evento) {
+  if (disc === "lanci") {
+    const p = String(evento).split("|"), mezzo = p[0], kg = p[1] || "";
+    const rows = (DEMO.lanciLog || []).filter(l => l.atletaId === a.id && (l.mezzo || "") === mezzo && String(l.kg != null ? l.kg : "") === kg && l.misura != null);
+    return rows.length ? Math.max.apply(null, rows.map(l => Number(l.misura))) : null;
+  }
+  const dist = Number(evento);
+  let t = (typeof pbRif === "function") ? pbRif(a, dist, true) : null;   // PB di gara
+  if (t == null) {
+    const start = _wrapSeasonStart(), ts = [];
+    (DEMO.pistaLog || []).filter(l => l.atletaId === a.id && Number(l.distanza) === dist && l.data >= start).forEach(l => { (Array.isArray(l.tempi) ? l.tempi : []).forEach(x => { if (x != null) ts.push(Number(x)); }); if (l.tempo != null) ts.push(Number(l.tempo)); });
+    if (ts.length) t = Math.min.apply(null, ts);
+  }
+  return t;
+}
+// evento di riferimento dell'atleta (per la Carta 2) + il suo miglior risultato
+function _wrapEvento(st) {
+  const a = st.a, disc = st.gruppo;
+  if (disc === "lanci") { const b = st.lanciBest[0]; if (!b) return null; return { disc, dir: "up", evento: (b.mezzo || "") + "|" + (b.kg != null ? b.kg : ""), label: (b.mezzo || "") + (b.kg ? " " + b.kg + "kg" : ""), risultato: Number(b.misura) }; }
+  let dist = parseInt(String(a.specialita || "").replace(/[^0-9]/g, ""), 10);
+  if (!(dist > 0) && st.ripVeloci[0]) dist = st.ripVeloci[0].dist;
+  if (!(dist > 0)) return null;
+  const r = _wrapRisBest(a, disc, String(dist));
+  if (r == null) return null;
+  return { disc, dir: "down", evento: String(dist), label: dist + " m", risultato: r };
+}
+function _wrapInterp(x, r1, r10, dir) {   // r1 = riferimento livello 1 (top), r10 = livello 10
+  const f = dir === "down" ? (x - r1) / (r10 - r1) : (r1 - x) / (r1 - r10);
+  return Math.max(1, Math.min(10, Math.round(1 + f * 9)));
+}
+// livello Carta 2: 1) manuale (override) · 2) soglie assolute del tecnico · 3) relativo al gruppo (≥3 pari) · else 0 (da scoprire)
+function _wrapLivelloCalc(st) {
+  const a = st.a;
+  const man = _wrapLv(a.id); if (man >= 1 && man <= 10) return { livello: man, fonte: "manuale" };
+  const ev = _wrapEvento(st); if (!ev) return { livello: 0, fonte: null, ev: null };
+  const cat = _wrapCategoria(a), sex = _wrapSesso(a);
+  const key = ev.disc + "|" + sex + "|" + cat + "|" + ev.evento;
+  const sg = DEMO.wrapSoglie && DEMO.wrapSoglie[key];
+  if (sg && sg.l1 != null && sg.l10 != null && Number(sg.l1) !== Number(sg.l10)) return { livello: _wrapInterp(ev.risultato, Number(sg.l1), Number(sg.l10), ev.dir), fonte: "soglie", key, ev };
+  // relativo al gruppo
+  const pari = (DEMO.atleti || []).filter(x => !x.bloccato && ((typeof gruppoDi === "function") ? gruppoDi(x) : "vel") === ev.disc && _wrapCategoria(x) === cat && _wrapSesso(x) === sex);
+  const vals = pari.map(x => _wrapRisBest(x, ev.disc, ev.evento)).filter(v => v != null && v > 0);
+  if (vals.length >= 3) {
+    const mn = Math.min.apply(null, vals), mx = Math.max.apply(null, vals);
+    const best = ev.dir === "down" ? mn : mx, worst = ev.dir === "down" ? mx : mn;
+    if (best !== worst) return { livello: _wrapInterp(ev.risultato, best, worst, ev.dir), fonte: "gruppo", key, ev };
+  }
+  return { livello: 0, fonte: null, key, ev };
+}
+function setWrapSoglia(key, l1, l10) {
+  DEMO.wrapSoglie = DEMO.wrapSoglie || {};
+  const a = parseFloat(String(l1).replace(",", ".")), b = parseFloat(String(l10).replace(",", "."));
+  if (isNaN(a) || isNaN(b)) delete DEMO.wrapSoglie[key]; else DEMO.wrapSoglie[key] = { l1: a, l10: b };
+  if (typeof salvaCustom === "function") salvaCustom();
+  disegna();
+}
+// finestra: il Wrapped si vede fino al 31 dicembre della stagione, poi sparisce
+function _wrapVisibile() {
+  const oggi = (typeof oggiISO === "function") ? oggiISO() : new Date().toISOString().slice(0, 10);
+  return oggi <= _wrapSeasonStart().slice(0, 4) + "-12-31";
 }
 // riga risultato della Carta 2 (sotto il nome): il "tuo numero dell'anno"
 function _wrapRisultato(st) {
@@ -200,7 +263,7 @@ function _wrapShare(svg, filebase) {
 }
 function wrapCondividi(quale) {
   const st = _wrapStats(wrapState.atletaRif); if (!st) return;
-  const svg = quale === "ego" ? _wrapCardAlterEgoSVG(st, _wrapLv(st.a.id)) : _wrapCardPresenzaSVG(st);
+  const svg = quale === "ego" ? _wrapCardAlterEgoSVG(st, _wrapLivelloCalc(st).livello) : _wrapCardPresenzaSVG(st);
   _wrapShare(svg, "metis-wrapped-" + (quale === "ego" ? "alterego" : "presenza") + "-" + String(st.a.nome || "").toLowerCase().replace(/\s+/g, "-"));
 }
 
@@ -235,17 +298,65 @@ function vistaWrapped() {
     <div style="max-width:300px;margin:0 auto 10px;border-radius:16px;overflow:hidden;box-shadow:0 10px 28px rgba(0,0,0,.45)">${_wrapCardPresenzaSVG(st)}</div>
     <button class="btn" onclick="wrapCondividi('presenza')">📲 Condividi la Carta 1</button></div>`;
 
-  // Carta 2
-  const lv = _wrapLv(atl.id);
-  const opts = `<option value="0" ${lv === 0 ? "selected" : ""}>— da scoprire —</option>` + Array.from({ length: 10 }, (_, i) => i + 1).map(n => `<option value="${n}" ${lv === n ? "selected" : ""}>Livello ${n}${n === 1 ? " (top)" : ""} · ${_wrapEsc((WRAP_LIVELLI[st.gruppo] || WRAP_LIVELLI.vel)[sesso][n - 1])}</option>`).join("");
+  // Carta 2 — livello AUTOMATICO (manuale override > soglie > relativo al gruppo)
+  const lvc = _wrapLivelloCalc(st), lv = lvc.livello, ev = lvc.ev;
+  const fonteLbl = lvc.fonte === "manuale" ? "scelto a mano" : lvc.fonte === "soglie" ? "dalle soglie" : lvc.fonte === "gruppo" ? "relativo al gruppo" : "—";
+  const man = _wrapLv(atl.id);
+  const manOpts = `<option value="0" ${man === 0 ? "selected" : ""}>— automatico —</option>` + Array.from({ length: 10 }, (_, i) => i + 1).map(n => `<option value="${n}" ${man === n ? "selected" : ""}>Livello ${n}${n === 1 ? " (top)" : ""}</option>`).join("");
+  let sogliaEd = "";
+  if (ev) {
+    const key = ev.disc + "|" + sesso + "|" + _wrapCategoria(atl) + "|" + ev.evento;
+    const sg = (DEMO.wrapSoglie && DEMO.wrapSoglie[key]) || {};
+    const unit = ev.disc === "lanci" ? "m" : "s", kEsc = key.replace(/'/g, "\\'");
+    sogliaEd = `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)">
+      <label class="lab">Soglie livelli · ${_wrapEsc(ev.label)} · ${_wrapEsc(_wrapCategoria(atl))} · ${sesso}</label>
+      <p class="et" style="margin:4px 0 6px;color:var(--txt3)">Imposta il riferimento del <b>Livello 1</b> (top) e del <b>Livello 10</b>: i livelli in mezzo si calcolano da soli e valgono per <b>tutti</b> gli atleti di questa categoria/sesso/evento.</p>
+      <div class="griglia2">
+        <div><label class="lab">Livello 1 (${unit})</label><input id="wsg1" inputmode="decimal" value="${sg.l1 != null ? sg.l1 : ""}" placeholder="${ev.disc === "lanci" ? "es. 55" : "es. 11.5"}" style="margin-top:4px"></div>
+        <div><label class="lab">Livello 10 (${unit})</label><input id="wsg10" inputmode="decimal" value="${sg.l10 != null ? sg.l10 : ""}" placeholder="${ev.disc === "lanci" ? "es. 30" : "es. 15"}" style="margin-top:4px"></div>
+      </div>
+      <button class="btn btn-2" style="width:auto;padding:7px 12px;margin-top:8px" onclick="setWrapSoglia('${kEsc}', document.getElementById('wsg1').value, document.getElementById('wsg10').value)">💾 Salva soglie</button>
+      ${(DEMO.wrapSoglie && DEMO.wrapSoglie[key]) ? `<button class="btn btn-2" style="width:auto;padding:7px 12px;margin-top:8px;margin-left:6px" onclick="setWrapSoglia('${kEsc}','','')">✕ togli</button>` : ""}
+    </div>`;
+  }
   const card2 = `<div class="card"><p class="sez" style="margin-top:0">Carta 2 · Alter ego</p>
     <div class="griglia2">
       <div><label class="lab">Sesso (per i nomi)</label><select onchange="setWrapSesso(this.value)" style="margin-top:6px"><option value="">auto (${sesso})</option><option value="M" ${wrapState.sesso === "M" ? "selected" : ""}>Maschile</option><option value="F" ${wrapState.sesso === "F" ? "selected" : ""}>Femminile</option></select></div>
-      <div><label class="lab">Livello <span style="color:var(--txt3)">(1 = top)</span></label><select onchange="setWrapLv('${atl.id}',this.value)" style="margin-top:6px">${opts}</select></div>
+      <div><label class="lab">Livello <span style="color:var(--txt3)">(override)</span></label><select onchange="setWrapLv('${atl.id}',this.value)" style="margin-top:6px">${manOpts}</select></div>
     </div>
-    <p class="et" style="margin:8px 0 0;color:var(--txt3)">Finché non impostiamo le soglie automatiche per categoria/sesso/gara, scegli tu il livello (resta salvato). Senza livello la carta resta «da scoprire».</p>
+    <p class="et" style="margin:8px 0 0">Livello: <b>${lv > 0 ? lv + " · " + _wrapEsc((WRAP_LIVELLI[st.gruppo] || WRAP_LIVELLI.vel)[sesso][lv - 1]) : "— da scoprire —"}</b> ${lv > 0 ? `<span style="color:var(--txt3)">(${fonteLbl})</span>` : (ev ? `<span style="color:var(--txt3)">imposta le soglie qui sotto, o scegli un livello a mano</span>` : "<span style='color:var(--txt3)'>manca il risultato di riferimento per questa specialità</span>")}</p>
+    ${sogliaEd}
     <div style="max-width:300px;margin:12px auto 10px;border-radius:16px;overflow:hidden;box-shadow:0 10px 28px rgba(0,0,0,.45)">${_wrapCardAlterEgoSVG(st, lv)}</div>
     <button class="btn" onclick="wrapCondividi('ego')">📲 Condividi la Carta 2</button></div>`;
 
   return sel + numeri + card1 + card2 + `<div id="wrapOut"></div>`;
+}
+
+// ======================= VISTA ATLETA (il proprio Wrapped) =======================
+function vistaWrappedAtleta() {
+  const aid = S.utente && S.utente.atletaId;
+  const st = aid ? _wrapStats(aid) : null;
+  if (!st || !_wrapVisibile()) return `<button class="indietro" onclick="vai('oggi')">‹ Oggi</button><div class="card"><h3>🎉 Metis Wrapped</h3><p class="et">Il tuo Wrapped non è disponibile.</p></div>`;
+  const lv = _wrapLivelloCalc(st).livello;
+  const intro = `<div class="card" style="background:linear-gradient(135deg,#7b3fe4,#4d8df0);color:#fff;border:0"><h3 style="color:#fff;margin:0">🎉 Il tuo Metis Wrapped</h3><p class="et" style="color:#fff;opacity:.92;margin-top:3px">La tua stagione ${st.start.slice(0, 4)}/${Number(st.start.slice(0, 4)) + 1}. Disponibile fino al 31 dicembre.</p></div>`;
+  const c1 = `<div class="card"><p class="sez" style="margin-top:0">La tua presenza</p><div style="max-width:320px;margin:0 auto 10px;border-radius:16px;overflow:hidden;box-shadow:0 10px 28px rgba(0,0,0,.45)">${_wrapCardPresenzaSVG(st)}</div><button class="btn" onclick="wrapCondividiAtleta('presenza')">📲 Condividi</button></div>`;
+  const c2 = `<div class="card"><p class="sez" style="margin-top:0">Il tuo alter ego</p><div style="max-width:320px;margin:0 auto 10px;border-radius:16px;overflow:hidden;box-shadow:0 10px 28px rgba(0,0,0,.45)">${_wrapCardAlterEgoSVG(st, lv)}</div><button class="btn" onclick="wrapCondividiAtleta('ego')">📲 Condividi</button></div>`;
+  return `<button class="indietro" onclick="vai('oggi')">‹ Oggi</button>${intro}${c1}${c2}<div id="wrapOut"></div>`;
+}
+function wrapCondividiAtleta(quale) {
+  const aid = S.utente && S.utente.atletaId; const st = aid ? _wrapStats(aid) : null; if (!st) return;
+  const svg = quale === "ego" ? _wrapCardAlterEgoSVG(st, _wrapLivelloCalc(st).livello) : _wrapCardPresenzaSVG(st);
+  _wrapShare(svg, "metis-wrapped-" + (quale === "ego" ? "alterego" : "presenza"));
+}
+// banner per la schermata "Oggi" dell'atleta (link al Wrapped), finché è nel periodo (fino al 31 dic)
+function wrapBannerAtleta() {
+  if (!_wrapVisibile()) return "";
+  if (!(S.utente && S.utente.ruolo === "atleta" && S.utente.atletaId)) return "";
+  return `<div class="card" style="cursor:pointer;border:0;background:linear-gradient(135deg,#7b3fe4,#4d8df0)" onclick="vai('wrapped')">
+    <div style="display:flex;align-items:center;gap:12px">
+      <span style="font-size:30px">🎉</span>
+      <div style="flex:1"><p style="margin:0;font-weight:800;color:#fff;font-size:16px">È arrivato il tuo Metis Wrapped!</p>
+        <p class="et" style="margin:2px 0 0;color:#fff;opacity:.92">La tua stagione in numeri + 2 carte da condividere. Tocca per aprirlo.</p></div>
+      <span style="color:#fff;font-size:22px">›</span>
+    </div></div>`;
 }

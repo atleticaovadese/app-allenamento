@@ -33,7 +33,8 @@ function bundleCustom() {
     pistaAtleta: DEMO.pistaAtleta || {}, palAtleta: DEMO.palAtleta || {},
     atletaPro: DEMO.atletaPro || {}, atletaOnline: DEMO.atletaOnline || {},
     coreRoutine: DEMO.coreRoutine || {},
-    modGiorno: DEMO.modGiorno || {}
+    modGiorno: DEMO.modGiorno || {},
+    wrapSoglie: DEMO.wrapSoglie || {}
   };
 }
 function applicaBundle(c) {
@@ -76,6 +77,7 @@ function applicaBundle(c) {
   if (c.atletaPro) DEMO.atletaPro = c.atletaPro;   // atleti "pro" (possono adattare il proprio programma) — lo decide il coach
   if (c.atletaOnline) DEMO.atletaOnline = c.atletaOnline;   // atleti seguiti da remoto → scheda «Online» (staccati dalla disciplina)
   if (c.coreRoutine) DEMO.coreRoutine = c.coreRoutine;   // routine di core salvate (riusabili nei giorni)
+  if (c.wrapSoglie) DEMO.wrapSoglie = c.wrapSoglie;   // soglie livelli Metis Wrapped (Carta 2)
   DEMO.modGiorno = c.modGiorno || {};   // modifiche "una tantum" per singola data (coach)
 }
 
