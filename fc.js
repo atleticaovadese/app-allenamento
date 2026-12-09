@@ -2,7 +2,7 @@
 //  IMPORT FREQUENZA CARDIACA (orologio) — l'atleta carica il file dell'attività
 //  (.TCX / .GPX, esportato da Garmin/COROS/Strava/app) e Metis mostra la FC su
 //  TUTTA la seduta coi GIRI dell'orologio: tocca una ripetuta → tempo, salita FC,
-//  e quanto scende nel recupero successivo. (Il .FIT binario arriverà.)
+//  e quanto scende nel recupero successivo. Formati: .FIT (binario), .TCX, .GPX.
 // ============================================================================
 
 function _fcEsc(t) { return String(t == null ? "" : t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;"); }
@@ -72,6 +72,91 @@ function _fcParse(text) {
   return { points, laps, durataTot: Math.round(points[points.length - 1].t / 1000), hrMedia: allHr.length ? Math.round(allHr.reduce((a, b) => a + b, 0) / allHr.length) : null, hrMax: allHr.length ? Math.max.apply(null, allHr) : null, nFc: allHr.length };
 }
 
+// ---- parser .FIT (binario Garmin/COROS/ecc.) → stessa struttura di _fcParse ----
+function _fitParse(buffer) {
+  try {
+    const dv = new DataView(buffer), len = dv.byteLength;
+    if (len < 14) return { error: "File .FIT troppo corto o non valido." };
+    const headerSize = dv.getUint8(0);
+    const sig = String.fromCharCode(dv.getUint8(8), dv.getUint8(9), dv.getUint8(10), dv.getUint8(11));
+    if (sig !== ".FIT") return { error: "Non sembra un file .FIT valido. Esporta in TCX/GPX o riprova." };
+    const dataSize = dv.getUint32(4, true);
+    const dataEnd = Math.min(headerSize + dataSize, len - 2);   // ultimi 2 byte = CRC
+    const SIZES = [1, 1, 1, 2, 2, 4, 4, 1, 4, 8, 1, 2, 4, 1, 8, 8, 8];   // per numero base-type (0..16)
+    const INVAL = { 0: 0xFF, 1: 0x7F, 2: 0xFF, 3: 0x7FFF, 4: 0xFFFF, 5: 0x7FFFFFFF, 6: 0xFFFFFFFF, 10: 0, 11: 0, 12: 0, 13: 0xFF };
+    const rdField = (pos, baseType, littleEndian) => {
+      const t = baseType & 0x1f; let v;
+      switch (t) {
+        case 0: case 2: case 10: case 13: v = dv.getUint8(pos); break;
+        case 1: v = dv.getInt8(pos); break;
+        case 3: v = dv.getInt16(pos, littleEndian); break;
+        case 4: case 11: v = dv.getUint16(pos, littleEndian); break;
+        case 5: v = dv.getInt32(pos, littleEndian); break;
+        case 6: case 12: v = dv.getUint32(pos, littleEndian); break;
+        case 8: v = dv.getFloat32(pos, littleEndian); break;
+        case 9: v = dv.getFloat64(pos, littleEndian); break;
+        default: return null;   // stringhe / 64-bit: non servono qui
+      }
+      if (INVAL[t] != null && v === INVAL[t]) return null;
+      return v;
+    };
+    const defs = {}, records = [], lapsFit = [];
+    let pos = headerSize, lastTs = null;
+    const readMsg = (p, def) => {
+      const vals = {};
+      for (let k = 0; k < def.fields.length; k++) { const f = def.fields[k]; if (f.num >= 0 && f.size <= 8) vals[f.num] = rdField(p, f.baseType, def.le); p += f.size; }
+      return { p, vals };
+    };
+    const onMsg = (g, vals) => {
+      if (vals[253] != null) lastTs = vals[253];
+      if (g === 20) {   // record
+        const ts = vals[253] != null ? vals[253] : lastTs;
+        if (ts == null) return;
+        const hr = (vals[3] != null && vals[3] > 0) ? vals[3] : null;
+        const dist = vals[5] != null ? vals[5] / 100 : null;
+        records.push({ ts, hr, dist });
+      } else if (g === 19) {   // lap
+        lapsFit.push({ start: vals[2] != null ? vals[2] : null, end: vals[253] != null ? vals[253] : null, timer: vals[7] != null ? vals[7] / 1000 : (vals[8] != null ? vals[8] / 1000 : null), dist: vals[9] != null ? vals[9] / 100 : null, avgHr: (vals[15] != null && vals[15] > 0) ? vals[15] : null, maxHr: (vals[16] != null && vals[16] > 0) ? vals[16] : null });
+      }
+    };
+    let guard = 0;
+    while (pos < dataEnd && guard++ < 2000000) {
+      const h = dv.getUint8(pos); pos++;
+      if (h & 0x40) {                     // DEFINIZIONE
+        const lt = h & 0x0f, hasDev = (h & 0x20) !== 0;
+        pos++;                            // reserved
+        const le = dv.getUint8(pos) === 0; pos++;
+        const g = dv.getUint16(pos, le); pos += 2;
+        const n = dv.getUint8(pos); pos++;
+        const fields = [];
+        for (let f = 0; f < n; f++) { fields.push({ num: dv.getUint8(pos), size: dv.getUint8(pos + 1), baseType: dv.getUint8(pos + 2) }); pos += 3; }
+        if (hasDev) { const nd = dv.getUint8(pos); pos++; for (let f = 0; f < nd; f++) { fields.push({ num: -1, size: dv.getUint8(pos + 1), baseType: 0x0d }); pos += 3; } }
+        defs[lt] = { le, g, fields };
+      } else {                            // DATO (header normale o compresso)
+        const lt = (h & 0x80) ? ((h >> 5) & 0x3) : (h & 0x0f);
+        const def = defs[lt]; if (!def) break;
+        const r = readMsg(pos, def); pos = r.p; onMsg(def.g, r.vals);
+      }
+    }
+    if (!records.length) return { error: "Nessun dato di frequenza cardiaca nel file .FIT." };
+    let t0 = null; records.forEach(r => { if (t0 == null || r.ts < t0) t0 = r.ts; });
+    const points = records.map(r => ({ t: (r.ts - t0) * 1000, hr: r.hr, dist: r.dist })).sort((a, b) => a.t - b.t);
+    const laps = [];
+    const mk = (i, s, e, timer, dist, avgHr, maxHr) => {
+      const inLap = records.filter(r => r.ts >= s && r.ts <= e);
+      const hrs = inLap.map(r => r.hr).filter(x => x != null && x > 0);
+      const dv2 = inLap.map(r => r.dist).filter(x => x != null);
+      let di = dist; if (di == null && dv2.length >= 2) di = Math.round(dv2[dv2.length - 1] - dv2[0]);
+      laps.push({ i: i, tStart: (s - t0) * 1000, tEnd: (e - t0) * 1000, durata: timer != null ? Math.round(timer) : Math.round(e - s), distanza: di != null ? Math.round(di) : null, hrMedia: avgHr != null ? avgHr : (hrs.length ? Math.round(hrs.reduce((a, b) => a + b, 0) / hrs.length) : null), hrMax: maxHr != null ? maxHr : (hrs.length ? Math.max.apply(null, hrs) : null), hrInizio: hrs.length ? hrs[0] : null, hrFine: hrs.length ? hrs[hrs.length - 1] : null });
+    };
+    const lapsOk = lapsFit.filter(L => L.start != null && L.end != null && L.end >= L.start);
+    if (lapsOk.length) { lapsOk.sort((a, b) => a.start - b.start).forEach((L, i) => mk(i, L.start, L.end, L.timer, L.dist, L.avgHr, L.maxHr)); }
+    else { const s = records[0].ts, e = records[records.length - 1].ts; mk(0, s, e, e - s, null, null, null); }
+    const allHr = points.map(p => p.hr).filter(h => h != null && h > 0);
+    return { points, laps, durataTot: Math.round(points[points.length - 1].t / 1000), hrMedia: allHr.length ? Math.round(allHr.reduce((a, b) => a + b, 0) / allHr.length) : null, hrMax: allHr.length ? Math.max.apply(null, allHr) : null, nFc: allHr.length };
+  } catch (e) { return { error: "Non riesco a leggere il .FIT (" + (e && e.message ? e.message : "errore") + "). Prova a esportare in TCX o GPX." }; }
+}
+
 // riduce i punti (per salvarla leggera) tenendo i giri interi
 function _fcDownsample(data, maxPts) {
   if (!data || data.error) return data;
@@ -88,15 +173,16 @@ function _fcDownsample(data, maxPts) {
 }
 function caricaFileFc(input) {
   const file = input && input.files && input.files[0]; if (!file) return;
+  const isFit = /\.fit$/i.test(file.name || "");
   const r = new FileReader();
   r.onload = e => {
-    const data = _fcParse(String(e.target.result || ""));
+    const data = isFit ? _fitParse(e.target.result) : _fcParse(String(e.target.result || ""));
     if (data.error) { alert(data.error); return; }
     _fcDownsample(data);
     S.fcImport = data; S.fcSel = null; S.fcNome = file.name; disegna(); window.scrollTo(0, 0);
   };
   r.onerror = () => alert("Non riesco a leggere il file.");
-  r.readAsText(file);
+  if (isFit) r.readAsArrayBuffer(file); else r.readAsText(file);
 }
 function fcReset() { S.fcImport = null; S.fcSel = null; S.fcNome = null; disegna(); }
 function fcSel(i) { S.fcSel = (S.fcSel === i ? null : i); disegna(); }
@@ -176,9 +262,9 @@ function vistaImportFc() {
   const d = S.fcImport;
   const intro = `<div class="card"><h3>❤️ Frequenza cardiaca</h3>
     <p class="et" style="margin-top:2px">Carica il file dell'attività dall'orologio e vedi la <b>FC su tutta la seduta coi giri</b>: tocca una ripetuta per il tempo, la salita della FC e quanto scende nel recupero.</p>
-    <p class="et" style="margin-top:6px;color:var(--txt3)">Dall'app dell'orologio (Garmin Connect / COROS / Strava) esporta l'attività in <b>.TCX</b> o <b>.GPX</b>, poi caricala qui. <span style="color:var(--txt3)">(Il .FIT arriverà.)</span></p></div>
-    <label class="btn" style="display:block;text-align:center;cursor:pointer">📂 ${d ? "Carica un altro file" : "Scegli il file (.tcx / .gpx)"}
-      <input type="file" accept=".tcx,.gpx,.xml,application/gpx+xml" style="display:none" onchange="caricaFileFc(this)"></label>`;
+    <p class="et" style="margin-top:6px;color:var(--txt3)">Dall'app dell'orologio (Garmin Connect / COROS / Strava) esporta l'attività in <b>.FIT</b>, <b>.TCX</b> o <b>.GPX</b>, poi caricala qui. Il <b>.FIT</b> è quello che scarichi direttamente dall'orologio, senza convertirlo.</p></div>
+    <label class="btn" style="display:block;text-align:center;cursor:pointer">📂 ${d ? "Carica un altro file" : "Scegli il file (.fit / .tcx / .gpx)"}
+      <input type="file" accept=".fit,.tcx,.gpx,.xml,application/gpx+xml,application/octet-stream" style="display:none" onchange="caricaFileFc(this)"></label>`;
   if (!d) return intro;
 
   const oggi = (typeof oggiISO === "function") ? oggiISO() : new Date().toISOString().slice(0, 10);
