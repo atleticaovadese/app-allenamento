@@ -885,9 +885,9 @@ function pistaPB() {
   if (p.atletaRif) {
     const a = DEMO.atleti.find(x => x.id === p.atletaRif);
     if (a && a.scheda) {
-      const md = p.profilo.indexOf("400") === 0 ? "400 m" : p.profilo.indexOf("200") === 0 ? "200 m" : p.profilo.indexOf("60") === 0 ? "60 m" : "100 m";
-      const row = (a.scheda.pb || []).find(r => r[0] === md);
-      if (row && row[1]) return parseFloat(String(row[1]).replace(",", "."));
+      const md = p.profilo.indexOf("400") === 0 ? 400 : p.profilo.indexOf("200") === 0 ? 200 : p.profilo.indexOf("60") === 0 ? 60 : 100;
+      const g = (typeof pbRif === "function") ? (pbRif(a, md, true) || pbRif(a, md, false)) : null;   // PB di gara, poi allenamento
+      if (g != null) return g;
     }
   }
   const v = parseFloat(String(p.pbManuale).replace(",", "."));
@@ -932,7 +932,7 @@ function _pbDoppiMadre() {
   const p = pistaInit();
   if (p.atletaRif) {
     const a = DEMO.atleti.find(x => x.id === p.atletaRif);
-    if (a && typeof pbAtletaDist === "function") { const t60 = pbAtletaDist(a, 60), t100 = pbAtletaDist(a, 100); if (t60 != null && t100 != null) return { t60, t100 }; }
+    if (a && typeof pbRif === "function") { const t60 = pbRif(a, 60, true) || pbRif(a, 60, false), t100 = pbRif(a, 100, true) || pbRif(a, 100, false); if (t60 != null && t100 != null) return { t60, t100 }; }
     return null;
   }
   const t60 = parseFloat(String(p.pb60).replace(",", ".")), t100 = parseFloat(String(p.pb100).replace(",", "."));
@@ -964,23 +964,39 @@ function pbAtletaDist(atleta, distanza) {
     .filter(v => !isNaN(v));
   return tempi.length ? Math.min(...tempi) : null;
 }
-// tempo "al 100%" dell'atleta sulla distanza D: PB esatto se c'è, altrimenti stima dalla distanza-ancora
-// (D<=60 → dai 60 m; D>60 → dai 100 m; fallback al PB di riferimento del profilo), ri-scalando con la curva.
+// PB di RIFERIMENTO per i TARGET: miglior tempo su una distanza, preferendo la GARA (elettronico).
+// I tempi di ALLENAMENTO (a mano, spesso imprecisi/errati) NON fissano il target: valgono solo come riserva.
+function pbRif(atleta, distanza, soloGara) {
+  if (!atleta || !atleta.scheda) return null;
+  const label = distanza + " m";
+  const tempi = (atleta.scheda.pb || [])
+    .filter(r => r[0] === label && r[1] != null && r[1] !== "" && (!soloGara || (r[7] || "gara") === "gara"))
+    .map(r => parseFloat(String(r[1]).replace(",", ".")))
+    .filter(v => !isNaN(v) && v > 0);
+  return tempi.length ? Math.min(...tempi) : null;
+}
+// tempo "al 100%" dell'atleta sulla distanza D. Si àncora al PB di GARA (reale) e si ri-scala con la CURVA:
+// così i target sono monotoni e coerenti tra le distanze (niente 150 più veloce dei 120 per un tempo a mano sbagliato).
 function baseAtletaDist(atleta, D, profilo) {
-  const diretto = pbAtletaDist(atleta, D);
-  if (diretto != null) return diretto;                 // PB reale su quella distanza
   if (profilo == null) profilo = pistaInit().profilo;  // fallback (editor); in generazione arriva dal programma del gruppo
   const co = profilo ? PISTA_COEFF[profilo] : null;
-  // DOPPIO PB: se l'atleta ha SIA il 60 SIA il 100, calcola dal ritmo reale 60→100 (preciso sui 150 e oltre)
-  const t60 = pbAtletaDist(atleta, 60), t100 = pbAtletaDist(atleta, 100);
-  if (t60 != null && t100 != null && t100 > t60) { const b = _tempoDoppioPB(D, t60, t100, co); if (b != null) return b; }
+  // 1) PB di GARA sulla distanza esatta → è un tempo reale: usalo
+  const garaD = pbRif(atleta, D, true);
+  if (garaD != null) return garaD;
+  // 2) DOPPIO PB di GARA (60 e 100): ritmo reale 60→100 (preciso sui 150 e oltre)
+  const g60 = pbRif(atleta, 60, true), g100 = pbRif(atleta, 100, true);
+  if (g60 != null && g100 != null && g100 > g60) { const b = _tempoDoppioPB(D, g60, g100, co); if (b != null) return b; }
+  // 3) curva ancorata al miglior PB di GARA su una distanza-ancora (poi, come riserva, ai tempi di allenamento)
   const cD = co ? _coeffDist(co, D) : null;
   if (cD == null) return null;
   const refDist = profilo.indexOf("400") === 0 ? 400 : profilo.indexOf("200") === 0 ? 200 : profilo.indexOf("60") === 0 ? 60 : 100;
-  const ancore = (D <= 60 ? [60, 100, refDist] : [100, refDist, 60]).filter((v, i, a) => a.indexOf(v) === i);
-  for (const anc of ancore) {
-    const pbAnc = pbAtletaDist(atleta, anc);
-    if (pbAnc != null && co[anc] != null) return pbAnc * cD / co[anc];   // ri-scalatura sulla curva
+  const ancore = (D <= 60 ? [60, 100, refDist, 150, 200] : [100, refDist, 60, 150, 200, 300]).filter((v, i, a) => a.indexOf(v) === i);
+  for (const soloGara of [true, false]) {               // prima i PB di gara, poi (riserva) i tempi di allenamento
+    for (const anc of ancore) {
+      const cAnc = co ? _coeffDist(co, anc) : null;
+      const pbAnc = pbRif(atleta, anc, soloGara);
+      if (pbAnc != null && cAnc > 0) return pbAnc * cD / cAnc;   // ri-scalatura sulla curva
+    }
   }
   return null;
 }

@@ -1032,6 +1032,7 @@ function _rpBadge(ver) {
 function _rpPct(ver) { return (ver && ver.pct != null && ver.dir !== "na") ? (ver.pct >= 0 ? "+" : "") + ver.pct.toFixed(0) + "%" : ""; }
 // corpo del recap (senza selettori): si mostra IN FONDO al Monitoraggio Palestra, scelto atleta+esercizio
 function _recapPalBody(aid, es) {
+  if (!(typeof S !== "undefined" && S.utente && S.utente.ruolo === "coach")) return "";   // previsioni/stime: solo tecnici
   const atl = DEMO.atleti.find(x => x.id === aid);
   if (!atl || !es) return "";
   const r = _recapPal(aid, es);
@@ -1119,6 +1120,7 @@ function _rpParseT(x) {   // interpreta un obiettivo gara: numero (s) o "m:ss(.c
 }
 function _recapPistaBody(atl, dist) {
   if (!atl || !dist) return "";
+  if (!(typeof S !== "undefined" && S.utente && S.utente.ruolo === "coach")) return "";   // previsioni: solo tecnici
   const voci = pistaLogVoci(atl.id, dist);
   if (voci.length < 2) return voci.length ? `<div class="card"><p class="et" style="margin:0">Serve almeno una 2ª seduta sui <b>${dist} m</b> per il recap e la previsione.</p></div>` : "";
   const fT = t => (typeof fmtTempoPista === "function") ? fmtTempoPista(t, atl) : (t == null ? "—" : (Math.round(t * 100) / 100) + "s");
@@ -1134,7 +1136,14 @@ function _recapPistaBody(atl, dist) {
   const reg = pts.length >= 3 ? regressione(pts) : (pts.length === 2 ? { slope: (pts[1].y - pts[0].y) / (pts[1].x - pts[0].x || 1), intercept: pts[0].y, r2: null } : null);
   const lastDay = pts.length ? pts[pts.length - 1].x : 0;
   let perWeek = null, proj3 = null, proj4 = null;
-  if (reg && isFinite(reg.slope)) { perWeek = reg.slope * 7; proj3 = reg.slope * (lastDay + 21) + reg.intercept; proj4 = reg.slope * (lastDay + 28) + reg.intercept; }
+  const canProj = pts.length >= 3;   // con 2 sole sedute la retta è troppo ballerina per una previsione numerica
+  if (reg && isFinite(reg.slope)) {
+    perWeek = reg.slope * 7;
+    // tetto PRUDENTE: la proiezione non può uscire di scala (±8% a 3 sett, ±11% a 4) → niente "5 s sui 60 m"
+    const c3 = lastBest * 0.08, c4 = lastBest * 0.11;
+    proj3 = Math.max(lastBest - c3, Math.min(lastBest + c3, reg.slope * (lastDay + 21) + reg.intercept));
+    proj4 = Math.max(lastBest - c4, Math.min(lastBest + c4, reg.slope * (lastDay + 28) + reg.intercept));
+  }
   // --- verdetti ---
   const verdetti = `<div class="card">
     <p class="sez" style="margin-top:0">Come vanno le ripetute? · ${dist} m · ${atl.nome} <span class="et" style="font-weight:400">(${voci.length} sedute)</span></p>
@@ -1145,7 +1154,8 @@ function _recapPistaBody(atl, dist) {
   </div>`;
   // --- previsione ---
   let projTxt;
-  if (reg && reg.slope < 0 && proj3 > 0) projTxt = `Se il miglioramento continua (~${Math.abs(perWeek).toFixed(1)} s a settimana), tra <b>3 settimane</b> il miglior tempo sui ${dist} m potrebbe essere ~<b>${fT(proj3)}</b> e tra <b>4</b> ~<b>${fT(proj4)}</b> (ora ${fT(lastBest)}).`;
+  if (canProj && reg && reg.slope < 0 && proj3 > 0) projTxt = `Se il trend continua, tra <b>3 settimane</b> il miglior tempo sui ${dist} m può essere ~<b>${fT(proj3)}</b> e tra <b>4</b> ~<b>${fT(proj4)}</b> (ora ${fT(lastBest)}). È una proiezione prudente del trend, non una garanzia.`;
+  else if (reg && reg.slope < 0) projTxt = `Trend in miglioramento; servono <b>almeno 3 sedute</b> sui ${dist} m per una previsione numerica affidabile.`;
   else if (reg && reg.slope > 0) projTxt = `Il trend recente è in <b>peggioramento</b>: senza aggiustamenti, tra 3-4 settimane i tempi rischiano di salire. Rivedi recupero e intensità.`;
   else projTxt = `Tempi sostanzialmente stabili: per una previsione più netta servono altre sedute sui ${dist} m.`;
   // --- RPE (sforzo percepito) e n° ripetute recenti: per capire se è FATICA o STIMOLO scarso ---
