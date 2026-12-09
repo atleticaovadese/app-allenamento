@@ -72,12 +72,27 @@ function _fcParse(text) {
   return { points, laps, durataTot: Math.round(points[points.length - 1].t / 1000), hrMedia: allHr.length ? Math.round(allHr.reduce((a, b) => a + b, 0) / allHr.length) : null, hrMax: allHr.length ? Math.max.apply(null, allHr) : null, nFc: allHr.length };
 }
 
+// riduce i punti (per salvarla leggera) tenendo i giri interi
+function _fcDownsample(data, maxPts) {
+  if (!data || data.error) return data;
+  maxPts = maxPts || 400;
+  const p = data.points, rnd = x => (x == null ? null : Math.round(x));
+  let out;
+  if (p.length > maxPts) {
+    const step = Math.ceil(p.length / maxPts); out = [];
+    for (let i = 0; i < p.length; i += step) out.push({ t: Math.round(p[i].t), hr: rnd(p[i].hr), dist: rnd(p[i].dist) });
+    const last = p[p.length - 1]; if (out.length && out[out.length - 1].t !== Math.round(last.t)) out.push({ t: Math.round(last.t), hr: rnd(last.hr), dist: rnd(last.dist) });
+  } else out = p.map(x => ({ t: Math.round(x.t), hr: rnd(x.hr), dist: rnd(x.dist) }));
+  data.points = out;
+  return data;
+}
 function caricaFileFc(input) {
   const file = input && input.files && input.files[0]; if (!file) return;
   const r = new FileReader();
   r.onload = e => {
     const data = _fcParse(String(e.target.result || ""));
     if (data.error) { alert(data.error); return; }
+    _fcDownsample(data);
     S.fcImport = data; S.fcSel = null; S.fcNome = file.name; disegna(); window.scrollTo(0, 0);
   };
   r.onerror = () => alert("Non riesco a leggere il file.");
@@ -85,6 +100,48 @@ function caricaFileFc(input) {
 }
 function fcReset() { S.fcImport = null; S.fcSel = null; S.fcNome = null; disegna(); }
 function fcSel(i) { S.fcSel = (S.fcSel === i ? null : i); disegna(); }
+async function salvaFcSu() {
+  const d = S.fcImport; if (!d) return;
+  const aid = S.utente && S.utente.atletaId; if (!aid) { alert("Per legarla a una giornata devi essere l'atleta. (Il coach la rivede nella seduta.)"); return; }
+  const inp = document.getElementById("fcData"); const data = inp ? inp.value : null;
+  if (!data) { alert("Scegli la data della seduta."); return; }
+  if (typeof salvaFcDB === "function") { const ok = await salvaFcDB(aid, data, d); if (ok) { alert("✓ Frequenza cardiaca salvata sulla giornata del " + data + ": la trovi dentro la seduta."); disegna(); } }
+}
+
+// ---- FC legata a una giornata: blocco mostrato DENTRO la seduta (atleta e coach) ----
+// tempo "da ripetuta": sotto il minuto tengo i decimi (17.2s), sopra mm:ss (3:18)
+function _fcDur(sec) { if (sec == null) return "—"; if (sec < 60) { const r = Math.round(sec * 10) / 10; return (r % 1 === 0 ? r.toFixed(0) : r.toFixed(1)) + "s"; } return _fcMMSS(sec); }
+function _fcForDate(aid, date) { return (DEMO.fcSedute && DEMO.fcSedute[aid] && DEMO.fcSedute[aid][date]) || null; }
+function fcSedSel(i) { S.fcSedSel = (S.fcSedSel === i ? null : i); disegna(); }
+function _fcRepTimes(s) {   // tempi delle ripetute della seduta (dal cronometro / svolto)
+  const out = [];
+  (s.elementi || []).forEach(e => { if (e.distanza && Array.isArray(e.tempi)) e.tempi.forEach(t => { if (t != null) out.push({ dist: Number(e.distanza), tempo: Number(t) }); }); });
+  return out;
+}
+function _fcSedutaBlocco(s) {
+  if (!s || s.tipo !== "pista" || !s.atletaId) return "";
+  const d = _fcForDate(s.atletaId, s.dataISO); if (!d || !d.laps) return "";
+  const sel = S.fcSedSel;
+  // abbina i GIRI di lavoro (con distanza) ai TEMPI del cronometro, in ordine per distanza
+  const byDist = {}; _fcRepTimes(s).forEach(r => { (byDist[r.dist] = byDist[r.dist] || []).push(r.tempo); });
+  const usat = {}, cronoByLap = {};
+  d.laps.forEach(L => { const dd = Number(L.distanza); if (!(dd > 0) || !byDist[dd]) return; usat[dd] = usat[dd] || 0; if (usat[dd] < byDist[dd].length) { cronoByLap[L.i] = byDist[dd][usat[dd]]; usat[dd]++; } });
+  const det = (sel != null && d.laps[sel]) ? (() => {
+    const L = d.laps[sel], R = d.laps[sel + 1];
+    const salita = (L.hrMax != null && L.hrInizio != null) ? (L.hrMax - L.hrInizio) : null;
+    const drop = (R && L.hrFine != null && R.hrFine != null) ? (L.hrFine - R.hrFine) : null;
+    const cr = cronoByLap[L.i];
+    return `<p class="et" style="margin:6px 0 0;line-height:1.5"><b>Giro ${sel + 1}${L.distanza ? " · " + _fcMetri(L.distanza) : ""}</b> — orologio ${_fcDur(L.durata)}${cr != null ? ` · <b>cronometro ${_fcDur(cr)}</b>` : ""} · FC ${L.hrMedia != null ? L.hrMedia : "—"}/${L.hrMax != null ? L.hrMax : "—"}.${salita != null ? ` FC salita di <b>${salita}</b> bpm.` : ""}${drop != null ? ` Nel recupero (${_fcDur(R.durata)}) scesa di <b>${drop}</b> bpm (a ${R.hrFine}).` : ""}</p>`;
+  })() : `<p class="et" style="margin:6px 0 0;color:var(--txt3)">Tocca un giro per i dettagli (tempo, salita FC, recupero).</p>`;
+  return `<div class="card" style="border-color:rgba(224,90,90,.4)">
+    <p class="sez" style="margin-top:0">❤️ Frequenza cardiaca · ${_fcMMSS(d.durataTot)} · media ${d.hrMedia != null ? d.hrMedia : "—"} · max <span style="color:var(--rosso)">${d.hrMax != null ? d.hrMax : "—"}</span></p>
+    ${_fcChart(d, sel)}
+    <div class="p-scroll"><table class="ptab" style="min-width:0;margin-top:8px"><thead><tr><th>#</th><th>Orologio</th><th>Crono</th><th>Dist</th><th>FC med</th><th>FC max</th></tr></thead>
+      <tbody>${d.laps.map((L, i) => `<tr onclick="fcSedSel(${i})" style="cursor:pointer${i === sel ? ";background:rgba(224,90,90,.12)" : ""}"><td><b>${i + 1}</b></td><td>${_fcDur(L.durata)}</td><td class="pauto">${cronoByLap[L.i] != null ? "<b>" + _fcDur(cronoByLap[L.i]) + "</b>" : "—"}</td><td>${L.distanza ? _fcMetri(L.distanza) : "—"}</td><td>${L.hrMedia != null ? L.hrMedia : "—"}</td><td style="color:var(--rosso)">${L.hrMax != null ? L.hrMax : "—"}</td></tr>`).join("")}</tbody></table></div>
+    ${det}
+    ${(S.utente && S.utente.ruolo === "atleta") ? `<button class="btn btn-2" style="margin-top:10px" onclick="if(confirm('Togliere la frequenza cardiaca da questa giornata?'))eliminaFcDB('${s.atletaId}','${s.dataISO}').then(disegna)">🗑 Togli la FC</button>` : ""}
+  </div>`;
+}
 
 // ---- grafico FC su tutta la seduta, coi giri; evidenzia il giro scelto + il suo recupero ----
 function _fcChart(data, sel) {
@@ -124,6 +181,16 @@ function vistaImportFc() {
       <input type="file" accept=".tcx,.gpx,.xml,application/gpx+xml" style="display:none" onchange="caricaFileFc(this)"></label>`;
   if (!d) return intro;
 
+  const oggi = (typeof oggiISO === "function") ? oggiISO() : new Date().toISOString().slice(0, 10);
+  const salvaCard = (S.utente && S.utente.ruolo === "atleta")
+    ? `<div class="card" style="border-color:rgba(124,194,67,.45)"><label class="lab">Lega questa attività a una giornata</label>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px">
+          <input type="date" id="fcData" value="${oggi}" style="width:auto">
+          <button class="btn" style="width:auto;padding:9px 14px" onclick="salvaFcSu()">💾 Salva sulla seduta</button>
+        </div>
+        <p class="et" style="margin:6px 0 0;color:var(--txt3)">Così la ritrovi (e la vede il coach) dentro la seduta di quel giorno, coi tempi del cronometro accanto ai giri.</p></div>`
+    : "";
+
   const sel = S.fcSel;
   const riepilogo = `<div class="card"><div class="quadri">
       <div class="q"><div class="k">Durata</div><div class="v">${_fcMMSS(d.durataTot)}</div></div>
@@ -157,5 +224,5 @@ function vistaImportFc() {
         <td><b>${i + 1}</b></td><td>${_fcMMSS(L.durata)}</td><td>${L.distanza ? _fcMetri(L.distanza) : "—"}</td><td>${L.hrMedia != null ? L.hrMedia : "—"}</td><td style="color:var(--rosso)">${L.hrMax != null ? L.hrMax : "—"}</td></tr>`).join("")}</tbody></table></div>
     <button class="btn btn-2" style="margin-top:10px" onclick="fcReset()">↺ Carica un'altra attività</button></div>`;
 
-  return intro + riepilogo + dettaglio + lista;
+  return intro + salvaCard + riepilogo + dettaglio + lista;
 }

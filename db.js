@@ -346,10 +346,14 @@ async function caricaDati() {
     // + le sedute ancora in coda (non sincronizzate): l'atleta le vede lo stesso come "svolte"
     const pend = _codaLeggi().map(p => ({ atleta_id: p.atleta_id, data: p.data, tipo: p.tipo, giorno: p.giorno, durata_min: p.durata_min, rpe: p.rpe, fastidi: p.fastidi, dati: p.dati, _pending: true }));
     const svolte = _dedupSvolte((svolteDb || []).concat(pend.filter(p => !(svolteDb || []).some(x => x.atleta_id === p.atleta_id && x.data === p.data && x.tipo === p.tipo && (x.giorno == null || x.giorno === p.giorno)))));
-    DEMO.pistaLog = []; DEMO.vbtLog = []; DEMO.lanciLog = []; DEMO.segLog = []; DEMO.fkLog = []; DEMO.seduteSvolte = {};
+    DEMO.pistaLog = []; DEMO.vbtLog = []; DEMO.lanciLog = []; DEMO.segLog = []; DEMO.fkLog = []; DEMO.seduteSvolte = {}; DEMO.fcSedute = {};
     (svolte || []).forEach(sv => {
       if (sv.rpe != null) sv.rpe = Number(sv.rpe);              // numeric dal DB torna come stringa → riporto a numero
       if (sv.durata_min != null) sv.durata_min = Number(sv.durata_min);
+      if (sv.dati && sv.dati.fc) {   // riga FREQUENZA CARDIACA importata: NON è una seduta svolta (non conta per presenza/aderenza)
+        (DEMO.fcSedute[sv.atleta_id] = DEMO.fcSedute[sv.atleta_id] || {})[sv.data] = sv.dati.fc;
+        return;
+      }
       (DEMO.seduteSvolte[sv.atleta_id] = DEMO.seduteSvolte[sv.atleta_id] || []).push(sv);
       const d = sv.dati || {};
       if (sv.tipo === "pista") {
@@ -719,6 +723,22 @@ async function salvaSedutaSvoltaDB(s) {
     } catch (e2) { /* pulizia non critica: se fallisce, ci pensa il dedup in lettura */ }
     _codaFlush();   // salvataggio ok → tento di svuotare eventuale arretrato
   } catch (e) { _codaAggiungi(payload); }   // offline / errore rete: resta in coda, si reinvia da sola
+}
+// FREQUENZA CARDIACA importata dall'orologio: la lego alla GIORNATA (una riga seduta_svolta
+// a parte, tipo "fc", che NON conta come seduta svolta). Coach e atleta la rivedono nella seduta.
+async function salvaFcDB(aid, data, fcData) {
+  if (!aid || !data) return false;
+  DEMO.fcSedute = DEMO.fcSedute || {};
+  (DEMO.fcSedute[aid] = DEMO.fcSedute[aid] || {})[data] = fcData;
+  if (!haDB() || String(aid).startsWith("loc")) return true;
+  const payload = { atleta_id: aid, chiave: "fc-" + data, tipo: "fc", data: data, durata_min: null, rpe: null, fastidi: false, giorno: null, chiusa: true, dati: { fc: fcData } };
+  try { const { error } = await sb.from("seduta_svolta").upsert(payload, { onConflict: "atleta_id,chiave" }); if (error) { alert("Errore nel salvataggio FC: " + error.message); return false; } } catch (e) { alert("Salvataggio FC non riuscito (connessione?)."); return false; }
+  return true;
+}
+async function eliminaFcDB(aid, data) {
+  if (DEMO.fcSedute && DEMO.fcSedute[aid]) delete DEMO.fcSedute[aid][data];
+  if (haDB() && aid && !String(aid).startsWith("loc")) { try { await sb.from("seduta_svolta").delete().eq("atleta_id", aid).eq("chiave", "fc-" + data); } catch (e) { } }
+  return true;
 }
 // CRONOMETRO allenatore: salva i tempi sulla giornata dell'atleta come seduta_svolta "DA CONFERMARE"
 // (chiusa=false, dati.daConfermare). L'atleta la ritrova sul suo giorno, controlla i tempi, mette l'RPE e conferma.

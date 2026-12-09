@@ -784,7 +784,8 @@ function vistaSeduta() {
     ${_modBtnSeduta(s)}
     ${_adattaBtnSeduta(s)}
     ${_extraBtnSeduta()}
-    ${corpo}`;
+    ${corpo}
+    ${typeof _fcSedutaBlocco === "function" ? _fcSedutaBlocco(s) : ""}`;
 }
 // pulsante "Adatta la seduta" — SOLO per l'atleta PRO, sul proprio allenamento non ancora chiuso:
 // apre l'editor del programma su questo giorno/settimana (può cambiare/aggiungere/togliere esercizi o ripetute).
