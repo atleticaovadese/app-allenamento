@@ -857,6 +857,28 @@ function disegnaMenu(menu) {
 // sull'app (visibilitychange), e ogni 15 min mentre è aperta. Non interrompe un allenamento aperto: in quel
 // caso rimanda il reload a quando l'atleta esce dalla seduta. Guardia in sessionStorage per non entrare in loop.
 let _verThrottle = 0, _verPending = null;
+// l'app è "occupata" (NON ricaricare ora, si perderebbero dati): allenamento aperto, oppure si sta
+// scrivendo in un campo, oppure il diario è iniziato ma non ancora salvato.
+function _appOccupato() {
+  try {
+    if (typeof S !== "undefined" && S.seduta) return true;                         // allenamento aperto
+    if (typeof document !== "undefined") {
+      const ae = document.activeElement;
+      if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT" || ae.isContentEditable)) return true;   // sta digitando
+    }
+    const d = (typeof DEMO !== "undefined") && DEMO.diarioOggi;                     // diario compilato ma non salvato (atleta)
+    if (d && d.salvato === false && (d.sonno_qualita != null || d.stress != null || d.dolori != null || d.energia != null || d.peso != null || (d.note && d.note.length))) return true;
+  } catch (e) { }
+  return false;
+}
+// salva al volo tutto il salvabile, poi ricarica: così l'aggiornamento non butta via l'ultima modifica.
+async function _ricaricaInSicurezza(serverV) {
+  try { sessionStorage.setItem("metis_reload_v", serverV); } catch (e) { }
+  if (typeof flushDatiDB === "function") { try { await flushDatiDB(); } catch (e) { } }   // scrive subito il bundle del coach
+  if (typeof _codaFlush === "function") { try { await _codaFlush(); } catch (e) { } }       // svuota la coda sedute
+  if (typeof _codaDiarioFlush === "function") { try { await _codaDiarioFlush(); } catch (e) { } }
+  location.reload();
+}
 async function _controllaVersione(force) {
   try {
     if (typeof fetch !== "function" || typeof CONFIG === "undefined" || !CONFIG.versione) return;
@@ -871,22 +893,24 @@ async function _controllaVersione(force) {
     if (!serverV || serverV === CONFIG.versione) return;   // già aggiornato
     let gia = false; try { gia = sessionStorage.getItem("metis_reload_v") === serverV; } catch (e) { }
     if (gia) return;                                        // già ricaricato per questa versione: niente loop
-    if (typeof S !== "undefined" && S.seduta) { _verPending = serverV; return; }   // allenamento aperto: rimanda
-    try { sessionStorage.setItem("metis_reload_v", serverV); } catch (e) { }
-    location.reload();
+    if (_appOccupato()) { _verPending = serverV; return; }  // sta lavorando (allenamento/diario/sta scrivendo): rimanda
+    await _ricaricaInSicurezza(serverV);
   } catch (e) { /* offline o errore: si resta com'è */ }
 }
-// applica un aggiornamento rimandato appena l'atleta non è più dentro un allenamento
+// applica un aggiornamento rimandato appena l'utente non sta più lavorando
 function _applicaAggiornamentoSeInSospeso() {
-  if (_verPending && !(typeof S !== "undefined" && S.seduta)) {
+  if (_verPending && !_appOccupato()) {
     const v = _verPending; _verPending = null;
-    try { sessionStorage.setItem("metis_reload_v", v); } catch (e) { }
-    location.reload();
+    _ricaricaInSicurezza(v);
   }
 }
 // controlla gli aggiornamenti anche quando si TORNA sull'app (senza chiuderla) e a intervalli regolari
 if (typeof document !== "undefined" && document.addEventListener) {
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) { _applicaAggiornamentoSeInSospeso(); _controllaVersione(); } });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { if (typeof flushDatiDB === "function") { try { flushDatiDB(); } catch (e) { } } }   // va in background: salva subito l'ultima modifica (batte il debounce)
+    else { _applicaAggiornamentoSeInSospeso(); _controllaVersione(); }
+  });
+  window.addEventListener("pagehide", () => { if (typeof flushDatiDB === "function") { try { flushDatiDB(); } catch (e) { } } });   // app chiusa/ricaricata: ultimo tentativo di salvataggio
 }
 if (typeof setInterval === "function") { setInterval(() => { _controllaVersione(); }, 15 * 60 * 1000); }
 // nasconde lo splash d'avvio (logo + frase) alla prima renderizzazione reale della pagina

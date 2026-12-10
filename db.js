@@ -504,6 +504,15 @@ function salvaDatiDB() {
     } catch (e) { /* offline: resta salvato in locale, si sincronizza al prossimo salvataggio */ }
   }, 1500);
 }
+// scrive SUBITO il bundle sul DB, senza aspettare il debounce: da chiamare PRIMA di ricaricare
+// la pagina (auto-aggiornamento) o quando l'app va in background, così non si perde l'ultima modifica.
+async function flushDatiDB() {
+  if (typeof S === "undefined" || S.curiosando) return;
+  if (!haDB() || typeof bundleCustom !== "function") return;
+  if (!(S.utente && S.utente.ruolo === "coach" && S.utente.societaId)) return;   // solo il coach scrive il bundle
+  clearTimeout(_datiDBTimer); _datiDBTimer = null;
+  try { await sb.from("societa_dati").upsert({ societa_id: S.utente.societaId, dati: bundleCustom(), updated_at: new Date().toISOString() }); } catch (e) { /* offline: resta in locale */ }
+}
 async function caricaDatiDB() {
   if (!haDB() || typeof applicaBundle !== "function") return;
   try {
