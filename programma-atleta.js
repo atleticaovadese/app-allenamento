@@ -171,6 +171,7 @@ function pesoRifAtleta(atleta, r, dataISO) {
   const winStart = pa && pa.m && pa.m.inizio ? pa.m.inizio : null;
   p = _pesoFattoStorico(atleta.id, r.esercizio, dataISO, winStart);
   if (p == null) p = _pesoBloccoPrecedente(atleta, r.esercizio, dataISO);
+  if (p == null) p = _pesoFattoStorico(atleta.id, r.esercizio, dataISO, null);   // ultima rete: l'ultimo peso MAI usato (es. atleta passato dal madre al programma personale)
   return p;
 }
 // interpreta il recupero scritto dal coach in SECONDI (per il timer di palestra).
@@ -232,6 +233,7 @@ function generaSedutaPal(g, giornoNum, settIdx, dataISO, meso, atleta) {
       let p = _pesoFattoStorico(aid, r.esercizio, dataISO, winStart);
       if (p == null && settIdx > 0) p = _pesoSettPrecAtleta(atleta, g, giornoNum, r.esercizio, _mi, settIdx);   // cascata: eredita dall'ultima settimana precedente col peso
       if (p == null && typeof _pesoBloccoPrecedente === "function") p = _pesoBloccoPrecedente(atleta, r.esercizio, dataISO);
+      if (p == null) p = _pesoFattoStorico(aid, r.esercizio, dataISO, null);   // ultima rete: l'ultimo peso MAI usato per l'esercizio
       if (p != null) peso = p;
     }
     const recSec = _parseRecSec(r.rec);

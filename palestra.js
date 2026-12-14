@@ -64,6 +64,8 @@ function palGiornoCorrente() { return palestraInit().mesocicli[S.palMeso].giorni
 
 // massimale dell'atleta di riferimento per un esercizio (dalla scheda)
 function massimaleDi(esercizio) {
+  // programma PERSONALE: il massimale è quello dell'atleta stesso (non l'«atleta di riferimento» del madre)
+  if (S.progAtleta && esercizio) { const ap = (DEMO.atleti || []).find(x => x.id === S.progAtleta); if (ap) return massimaleAtleta(ap, esercizio); }
   const p = palestraInit();
   if (!p.atletaRif || !esercizio) return null;
   const a = DEMO.atleti.find(x => x.id === p.atletaRif);
@@ -148,6 +150,39 @@ function setPalEsercizio(s, i, val) {
   setPalRiga(s, i, "esercizio", val);
 }
 function setPalRigaVal(s, i, campo, val) { palestraInit().mesocicli[S.palMeso].giorni[S.palGiorno].settimane[s].righe[i][campo] = val; savePalestra(); }
+// PROGRAMMA PERSONALE — peso di riferimento in grigio (come in Adatta): 1) settimana precedente dello stesso
+// giorno con un peso (scritto o da massimale); 2) quello che l'atleta ha sollevato le ultime volte.
+function _palRifEditor(s, r) {
+  if (!S.progAtleta || !r || !r.esercizio) return null;
+  const a = (DEMO.atleti || []).find(x => x.id === S.progAtleta); if (!a) return null;
+  const m = palestraInit().mesocicli[S.palMeso], g = m && m.giorni && m.giorni[S.palGiorno];
+  for (let w = Number(s) - 1; w >= 0; w--) {
+    const r0 = g && g.settimane && g.settimane[w] && (g.settimane[w].righe || []).find(x => x && x.esercizio === r.esercizio);
+    if (r0) { const p = palPesoAtleta(a, r0); if (p != null) return p; }
+  }
+  return (typeof pesoRifAtleta === "function") ? pesoRifAtleta(a, r, (typeof oggiISO === "function" ? oggiISO() : new Date().toISOString().slice(0, 10))) : null;
+}
+// − / ＋ sul peso (±2.5 kg): se vuoto parte dal grigio di riferimento, non da zero
+function palStepPeso(s, i, delta) {
+  const r = palestraInit().mesocicli[S.palMeso].giorni[S.palGiorno].settimane[s].righe[i]; if (!r) return;
+  let cur = parseFloat(String(r.peso).replace(",", "."));
+  if (isNaN(cur) || cur === 0) { const rif = _palRifEditor(s, r); cur = (rif != null && !isNaN(Number(rif))) ? Number(rif) : 0; }
+  r.peso = String(Math.max(0, Math.round((cur + delta) * 2) / 2));
+  savePalestra(); disegna();
+}
+// riempie DAVVERO i pesi vuoti della settimana (solo esercizi senza massimale) con i carichi dell'ultima volta
+function palCaricaUltimi(s) {
+  const sett = palestraInit().mesocicli[S.palMeso].giorni[S.palGiorno].settimane[s]; if (!sett) return;
+  let n = 0;
+  (sett.righe || []).forEach(r => {
+    if (!r.esercizio || massimaleDi(r.esercizio) != null) return;
+    if (r.peso != null && String(r.peso).trim() !== "") return;
+    const rif = _palRifEditor(s, r);
+    if (rif != null) { r.peso = String(rif); n++; }
+  });
+  savePalestra(); disegna();
+  if (!n) alert("Nessun carico da riprendere: per questi esercizi l'atleta non ha ancora pesi registrati (o hanno già il peso / il massimale).");
+}
 // − / ＋ su serie o rep (passo ±1, minimo 1)
 function palStepN(s, i, campo, delta) {
   const r = palestraInit().mesocicli[S.palMeso].giorni[S.palGiorno].settimane[s].righe[i];
@@ -393,10 +428,16 @@ function vistaProgrammaPalestra() {
     const righe = sett.righe.map((r, i) => {
       const rm = massimaleDi(r.esercizio);
       const w = palPeso(r);
-      const vol = (Number(r.serie) || 0) * (Number(r.rep) || 0) * (w || 0);
+      // programma PERSONALE senza massimale e senza peso scritto → grigio "~kg" = carico dell'ultima volta (come in Adatta)
+      const vuoto = r.peso == null || String(r.peso).trim() === "";
+      const rif = (S.progAtleta && rm == null && vuoto) ? _palRifEditor(s, r) : null;
+      const wEff = w != null ? w : rif;
+      const vol = (Number(r.serie) || 0) * (Number(r.rep) || 0) * (wEff || 0);
       const pesoCell = rm != null
-        ? `<td class="pauto">${w != null ? w : "—"}</td>`
-        : `<td><input inputmode="numeric" value="${r.peso || ""}" placeholder="kg" oninput="setPalRigaVal(${s},${i},'peso',this.value)" onchange="disegna()" style="min-width:56px"></td>`;
+        ? `<td class="pauto"${S.progAtleta ? ` title="dal massimale dell'atleta: ${rm} kg"` : ""}>${w != null ? w : "—"}</td>`
+        : (S.progAtleta && typeof _stepCell === "function")
+          ? `<td title="${rif != null ? "Grigio = carico dell'ultima volta (" + rif + " kg): l'atleta lo trova già in seduta. Scrivi per cambiarlo." : ""}">${_stepCell(r.peso, rif != null ? "~" + rif : "kg", "palStepPeso(" + s + "," + i + ",-2.5)", "palStepPeso(" + s + "," + i + ",2.5)", "setPalRigaVal(" + s + "," + i + ",'peso',this.value)", "50px")}</td>`
+          : `<td><input inputmode="numeric" value="${r.peso || ""}" placeholder="kg" oninput="setPalRigaVal(${s},${i},'peso',this.value)" onchange="disegna()" style="min-width:56px"></td>`;
       return `<tr>
         <td>${_campoEsercizio(r.esercizio, "dl-pal", "setPalEsercizio(" + s + "," + i + ",this.value)", "min-width:150px")}</td>
         <td><select onchange="setPalRiga(${s},${i},'ss',this.value)" style="min-width:48px;padding:7px 4px" title="Superset: stessa lettera = esercizi da fare di fila">${optSuperset(r.ss)}</select></td>
@@ -407,7 +448,7 @@ function vistaProgrammaPalestra() {
         <td><input value="${(r.tut || "").replace(/"/g, "&quot;")}" placeholder="TUT" oninput="setPalRigaVal(${s},${i},'tut',this.value)" style="min-width:64px"></td>
         <td><input inputmode="decimal" value="${r.vbt || ""}" placeholder="m/s" oninput="setPalRigaVal(${s},${i},'vbt',this.value)" style="min-width:56px"></td>
         ${pesoCell}
-        <td class="pauto">${vol ? vol.toLocaleString("it-IT") : "—"}</td>
+        <td class="pauto">${vol ? (w == null && rif != null ? "~" : "") + vol.toLocaleString("it-IT") : "—"}</td>
         <td><div style="display:flex;gap:3px;align-items:center">
           <button class="btn btn-2" ${i === 0 ? "disabled" : ""} style="width:auto;padding:3px 7px;font-size:12px${i === 0 ? ";opacity:.35" : ""}" onclick="palSpostaRiga(${s},${i},-1)" title="Sposta su" aria-label="Sposta su">▲</button>
           <button class="btn btn-2" ${i === sett.righe.length - 1 ? "disabled" : ""} style="width:auto;padding:3px 7px;font-size:12px${i === sett.righe.length - 1 ? ";opacity:.35" : ""}" onclick="palSpostaRiga(${s},${i},1)" title="Sposta giù" aria-label="Sposta giù">▼</button>
@@ -426,7 +467,10 @@ function vistaProgrammaPalestra() {
         <tbody>${righe}</tbody>
       </table></div>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
-        <button class="btn btn-2" style="width:auto;padding:8px 14px" onclick="palAddRiga(${s})">＋ esercizio</button>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn btn-2" style="width:auto;padding:8px 14px" onclick="palAddRiga(${s})">＋ esercizio</button>
+          ${S.progAtleta ? `<button class="btn btn-2" style="width:auto;padding:8px 12px" onclick="palCaricaUltimi(${s})" title="Scrive nei pesi vuoti (esercizi senza massimale) i carichi che l'atleta ha usato le ultime volte">⤓ Carichi ultima volta</button>` : ""}
+        </div>
         <span class="et">Volume: <b style="color:var(--verde);font-size:14px">${volumePalSett(sett).toLocaleString("it-IT")} kg</b></span>
       </div>
       ${s === 0 ? `<p class="et" style="margin-top:6px">🔗 <b>SS</b> = superset: dai la <b>stessa lettera</b> (A, B…) a due o più esercizi vicini e l'atleta li vedrà raggruppati, da fare uno dietro l'altro.</p>` : ""}
