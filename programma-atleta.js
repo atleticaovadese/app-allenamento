@@ -77,6 +77,11 @@ function generaSedutaPista(g, giornoNum, settIdx, dataISO, meso, atleta, prog) {
   const profilo = prog && prog.profilo;   // il profilo velocità del programma del GRUPPO dell'atleta
   const elementi = righe.map((r, i) => {
     const perc = (parseFloat(String(r.perc).replace(",", ".")) || null);
+    // SALTI (saltatori): n° di salti, rincorsa facoltativa; caselle per le misure (m) come i lanci, ma NON finiscono nei lanci
+    if (r.salti) {
+      const n = Number(r.n) || 0;
+      return { id: "e" + i, contenuto: r.contenuto || "", salti: true, distanza: 0, ripetute: n, rincorsa: String(r.distanza || "").trim(), recupero: r.rec || "", tempi: [], misureSalti: Array(Math.min(Math.max(n, 1), 12)).fill(null) };
+    }
     // SCALA di distanze (es. 40-50-60): l'atleta fa la sequenza × n blocchi; tempi e volume per ogni distanza
     const scala = (typeof _scalaDist === "function") ? _scalaDist(r.distanza) : null;
     if (scala) {
@@ -626,6 +631,7 @@ function _applicaSvolta(s) {
       if (de.tempi) e.tempi = de.tempi;
       if (de.misure) e.misure = de.misure;
       if (de.misureSeg) e.misureSeg = de.misureSeg;
+      if (de.misureSalti) e.misureSalti = de.misureSalti;
       if (de.fkBlocchi) e.fkBlocchi = de.fkBlocchi;
       if (de.rpe != null) e.rpe = de.rpe;
       if (de.nonCompletato) { e.nonCompletato = true; e.notaAtleta = de.notaAtleta || ""; }

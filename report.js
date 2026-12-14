@@ -89,7 +89,9 @@ function _rProgrammaMesocicli(a, gOverride, soloMeso, inclusiAtleti) {
   const pal = (typeof palDi === "function") ? palDi(g) : (DEMO.palestra || null);
   const esc = t => String(t == null ? "" : t);
   const rigaPista = r => {
+    if (g === "lanci" && r.corsa) return `🏃 ${r.mezzo || r.contenuto || "corsa"}${r.n && r.dist ? " " + r.n + "×" + r.dist + "m" : ""}${r.rec ? " · rec " + r.rec : ""}`.trim();
     if (g === "lanci") return `${r.mezzo || r.contenuto || ""}${r.kg ? " " + r.kg + "kg" : ""}${r.n ? " ×" + r.n : ""}${r.tipo ? " (" + r.tipo + ")" : ""}${r.rec ? " · rec " + r.rec : ""}`.trim();
+    if (r.salti) return `🦘 ${r.contenuto || "salti"}${r.n ? " " + r.n + " salti" : ""}${r.distanza ? " · rincorsa " + r.distanza : ""}${r.rec ? " · rec " + r.rec : ""}`.trim();
     if (g === "mezzo") return `${r.mezzo || r.contenuto || ""}${(Number(r.distanza) > 0) ? " " + (Number(r.n) > 0 ? r.n + "×" : "") + r.distanza + "m" : ""}${r.min ? " " + r.min + "′" : ""}${r.rec ? " · rec " + r.rec : ""}`.trim();
     return `${r.contenuto || ""}${(r.distanza && r.n) ? " " + r.n + "×" + r.distanza + "m" : ""}${r.perc ? " @" + r.perc + "%" : ""}${r.rec ? " · rec " + r.rec : ""}`.trim();
   };
@@ -776,6 +778,7 @@ function _rContenutoSvolta(sv) {
   // tempo: oltre i 60 s in minuti:secondi (es. 1:30.50), sotto in secondi
   const ft = t => (Number(t) >= 60 && typeof _mzMMSSc === "function") ? _mzMMSSc(Number(t)) : Number(t).toFixed(2);
   if (sv.tipo === "pista") return (d.elementi || []).map(e => {
+    if (e.salti) { const f = (e.misureSalti || []).filter(v => v != null); return `${e.contenuto ? e.contenuto + " — " : ""}${e.ripetute} salti${f.length ? " (best " + Math.max(...f).toFixed(2) + "m)" : ""}`; }
     if (e.misure) { const f = (e.misure || []).filter(v => v != null); return `${e.mezzo || "lanci"}${e.lanci ? " " + e.lanci + " lanci" : ""}${f.length ? " (best " + Math.max(...f).toFixed(2) + "m)" : ""}`; }
     if (e.min != null) return `${e.mezzo || "continuo"} ${e.min}′`;
     const f = (e.tempi || []).filter(v => v != null); return `${e.contenuto ? e.contenuto + " — " : ""}${e.ripetute}×${e.distanza}m${f.length ? " (" + f.map(ft).join(", ") + ")" : ""}`;
@@ -787,6 +790,7 @@ function _rRigaSvolta(sv) {
   return `<tr><td>${_rDataL(sv.data)}</td><td>${sv.tipo === "pista" ? "Pista" : "Palestra"}${sv.fastidi ? ' <span class="r">⚠</span>' : ""}</td><td>${sv.durata_min ? sv.durata_min + "′" : "—"}${sv.rpe ? " · RPE " + sv.rpe : ""}</td><td>${cont || "—"}</td></tr>`;
 }
 function _rDescrElemento(e) {
+  if (e.salti) return `${e.contenuto ? e.contenuto + " " : ""}${e.ripetute} salti`;
   if (e.misure) return `${e.mezzo || "lanci"}${e.lanci ? " " + e.lanci + " lanci" : ""}`;
   if (e.min != null) return `${e.mezzo || "continuo"} ${e.min}′`;
   return `${e.ripetute}×${e.distanza} m`;

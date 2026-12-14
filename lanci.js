@@ -267,8 +267,19 @@ function _lanciMezzoOptions(val, spec) {
 function _lanciKgGara(p) { const v = parseFloat(String((p && p.lanciKgGara) || "").replace(",", ".")); return isNaN(v) ? null : v; }
 function setLanciKgGaraVal(v) { pistaInit().lanciKgGara = v; savePista(); }
 // n° lanci totali della settimana e di cui gara
-function volumeLanciSett(sett) { return (sett.righe || []).reduce((t, r) => t + (Number(r.n) || 0), 0); }
-function lanciGaraSett(sett) { return (sett.righe || []).reduce((t, r) => t + ((r.tipo === "Gara") ? (Number(r.n) || 0) : 0), 0); }
+function volumeLanciSett(sett) { return (sett.righe || []).reduce((t, r) => t + (r && r.corsa ? 0 : (Number(r.n) || 0)), 0); }
+function lanciGaraSett(sett) { return (sett.righe || []).reduce((t, r) => t + ((r && !r.corsa && r.tipo === "Gara") ? (Number(r.n) || 0) : 0), 0); }
+// metri di CORSA della settimana (righe 🏃 dei lanciatori: n × metri)
+function corsaLanciSett(sett) { return (sett.righe || []).reduce((t, r) => t + (r && r.corsa ? (Number(r.n) || 0) * (Number(r.dist) || 0) : 0), 0); }
+// mezzi che sono CORSA: scegliendoli la riga passa da sola a "conta metri" (il coach può sempre cambiarlo con 🏃)
+const LANCI_MEZZI_CORSA = ["Velocità / accelerazione", "Andature / corsa", "Rigenerante / aerobico"];
+function setLanciMezzo(s, i, val) {
+  const r = pistaInit().mesocicli[S.pistaMeso].giorni[S.pistaGiorno].settimane[s].righe[i];
+  if (!r) return;
+  r.mezzo = val;
+  if (!r._corsaMan) r.corsa = LANCI_MEZZI_CORSA.includes(val) || /^GIAVELLOTTO · (Sprint|Corsa)/.test(val || "");
+  savePista(); disegna();
+}
 
 // ---------- editor CAMPO (Pista lanci) ----------
 function vistaProgrammaPistaLanci() {
@@ -346,22 +357,25 @@ function vistaProgrammaPistaLanci() {
     const scar = isScaricoIdx(m, s);
     const nota = (sett.nota || "").trim();
     const righe = sett.righe.map((r, i) => {
+      const corsa = !!r.corsa;
       const kg = parseFloat(String(r.kg || "").replace(",", "."));
-      const delta = (!isNaN(kg) && kgGara > 0) ? (kg / kgGara - 1) : null;
-      const dTxt = delta == null ? "—" : (delta === 0 ? "gara" : (delta > 0 ? "+" : "") + Math.round(delta * 100) + "%");
+      const delta = (!corsa && !isNaN(kg) && kgGara > 0) ? (kg / kgGara - 1) : null;
+      const dTxt = corsa ? ((Number(r.n) || 0) * (Number(r.dist) || 0) ? (Number(r.n) || 0) * (Number(r.dist) || 0) + " m" : "—") : delta == null ? "—" : (delta === 0 ? "gara" : (delta > 0 ? "+" : "") + Math.round(delta * 100) + "%");
       const dCls = delta != null && Math.abs(delta) > 0.10 ? "male" : "";
-      return `<tr>
-        <td><select onchange="setPistaRiga(${s},${i},'mezzo',this.value)"><option value="">—</option>${_lanciMezzoOptions(r.mezzo, spec)}</select></td>
-        <td><input inputmode="decimal" value="${r.kg || ""}" placeholder="kg" oninput="setPistaRigaVal(${s},${i},'kg',this.value)" onchange="disegna()" style="min-width:52px"></td>
-        <td><input inputmode="numeric" value="${r.n || ""}" placeholder="n°" oninput="setPistaRigaVal(${s},${i},'n',this.value)" onchange="disegna()" style="min-width:46px"></td>
+      const btnCorsa = `<button type="button" onclick="pistaToggleCorsa(${s},${i})" title="${corsa ? "Riga di CORSA (conta i metri). Tocca per tornare a lanci" : "Segna come CORSA: conta i metri invece dei lanci"}" style="height:30px;padding:0 7px;border-radius:6px;cursor:pointer;font-size:14px;border:1px solid ${corsa ? "var(--verde)" : "var(--line2,#2a3550)"};background:${corsa ? "rgba(123,192,67,.18)" : "transparent"};opacity:${corsa ? 1 : .55}">🏃</button>`;
+      return `<tr${corsa ? ' style="background:rgba(123,192,67,.06)"' : ""}>
+        <td><div style="display:flex;gap:4px;align-items:center">${btnCorsa}<select onchange="setLanciMezzo(${s},${i},this.value)"><option value="">—</option>${_lanciMezzoOptions(r.mezzo, spec)}</select></div></td>
+        <td>${corsa ? `<input inputmode="numeric" value="${r.dist || ""}" placeholder="metri" title="Distanza di ogni prova (m)" oninput="setPistaRigaVal(${s},${i},'dist',this.value)" onchange="disegna()" style="min-width:52px">`
+          : `<input inputmode="decimal" value="${r.kg || ""}" placeholder="kg" oninput="setPistaRigaVal(${s},${i},'kg',this.value)" onchange="disegna()" style="min-width:52px">`}</td>
+        <td><input inputmode="numeric" value="${r.n || ""}" placeholder="${corsa ? "n° prove" : "n°"}" oninput="setPistaRigaVal(${s},${i},'n',this.value)" onchange="disegna()" style="min-width:46px"></td>
         <td><input value="${(r.rec || "").replace(/"/g, "&quot;")}" placeholder="rec" oninput="setPistaRigaVal(${s},${i},'rec',this.value)" style="min-width:58px"></td>
         <td><input inputmode="decimal" value="${r.perc || ""}" placeholder="%" oninput="setPistaRigaVal(${s},${i},'perc',this.value)" style="min-width:46px"></td>
-        <td><select onchange="setPistaRiga(${s},${i},'tipo',this.value)"><option value="">—</option>${optSel(r.tipo, LANCI_TIPO_ATTR)}</select></td>
+        <td>${corsa ? `<span class="et" style="display:block;text-align:center;color:var(--verde);font-weight:600">🏃 corsa</span>` : `<select onchange="setPistaRiga(${s},${i},'tipo',this.value)"><option value="">—</option>${optSel(r.tipo, LANCI_TIPO_ATTR)}</select>`}</td>
         <td class="pauto ${dCls}">${dTxt}</td>
         <td><button class="chiudi" style="font-size:14px" onclick="pistaDelRiga(${s},${i})" aria-label="Rimuovi">✕</button></td>
       </tr>`;
     }).join("");
-    const nTot = volumeLanciSett(sett), nGara = lanciGaraSett(sett);
+    const nTot = volumeLanciSett(sett), nGara = lanciGaraSett(sett), mCorsa = corsaLanciSett(sett);
     return `<div class="card"${scar ? ' style="border-color:rgba(240,168,60,.45)"' : ""}>
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">
         <p style="font-weight:600;font-size:13px;margin:0">Settimana ${s + 1}</p>
@@ -374,8 +388,9 @@ function vistaProgrammaPistaLanci() {
       </table></div>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
         <button class="btn btn-2" style="width:auto;padding:8px 14px" onclick="pistaAddRiga(${s})">＋ riga</button>
-        <span class="et">Lanci totali: <b style="color:var(--verde);font-size:14px">${nTot}</b>${nGara ? ` · di cui gara <b>${nGara}</b>` : ""}</span>
+        <span class="et">Lanci totali: <b style="color:var(--verde);font-size:14px">${nTot}</b>${nGara ? ` · di cui gara <b>${nGara}</b>` : ""}${mCorsa ? ` · 🏃 corsa <b>${mCorsa.toLocaleString("it-IT")} m</b>` : ""}</span>
       </div>
+      ${s === 0 ? `<p class="et" style="margin-top:6px">💡 Tocca <b>🏃</b> su una riga di corsa (sprint, andature…): conta i <b>metri</b> (n° prove × metri) invece dei lanci. Le righe «Velocità / accelerazione», «Andature / corsa» e «Rigenerante» si segnano da sole.</p>` : ""}
       ${s > 0 && !scar ? `<div style="display:flex;gap:6px;align-items:center;margin-top:8px;flex-wrap:wrap">
         <span class="et" style="margin:0">↑ da sett. ${s} · n° lanci:</span>
         <select id="pgp-${s}" style="padding:7px 8px;width:auto;flex:none">${(typeof PROG_VOL !== "undefined" ? PROG_VOL : [10, 20]).map(o => `<option>${o}</option>`).join("")}</select>
@@ -396,6 +411,10 @@ function _generaSedutaPistaLanci(g, giornoNum, settIdx, dataISO, meso, atleta, p
   const aid = atleta.id;
   const kgGara = _lanciKgGara(prog);
   const elementi = righe.map((r, i) => {
+    if (r.corsa) {   // CORSA: n prove × metri, l'atleta segna i tempi (vanno nell'andamento pista, non nei lanci)
+      const n = Number(r.n) || 0, dist = Number(r.dist) || 0;
+      return { id: "e" + i, corsa: true, mezzo: r.mezzo || "", contenuto: r.contenuto || "", distanza: dist, ripetute: n, percentuale: (parseFloat(String(r.perc).replace(",", ".")) || null), recupero: r.rec || "", target: null, tempi: Array(n).fill(null) };
+    }
     const kg = parseFloat(String(r.kg || "").replace(",", "."));
     const delta = (!isNaN(kg) && kgGara > 0) ? (kg / kgGara - 1) : null;
     const nl = Number(r.n) || 0;
@@ -425,13 +444,32 @@ function _lanciDeltaTxt(e) {
   const pct = d === 0 ? "gara" : (d > 0 ? "+" : "") + Math.round(d * 100) + "%";
   return (e.tipo ? e.tipo + " · " : "") + pct;
 }
-function volumeLanciSeduta(s) { return (s.elementi || []).reduce((t, e) => t + (Number(e.lanci) || 0), 0); }
+function volumeLanciSeduta(s) { return (s.elementi || []).reduce((t, e) => t + (e.corsa ? 0 : (Number(e.lanci) || 0)), 0); }
+function corsaLanciSeduta(s) { return (s.elementi || []).reduce((t, e) => t + (e.corsa ? (Number(e.ripetute) || 0) * (Number(e.distanza) || 0) : 0), 0); }
+// card CORSA del lanciatore: n × metri con le caselle dei tempi (come in pista)
+function _cardCorsaLanci(s, e) {
+  const esc = v => String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const caselle = (e.tempi || []).map((t, i) => _tbox(s.id, e.id, i, t, e.distanza, e.target)).join("");
+  const meta = [e.percentuale != null ? e.percentuale + "%" : "", e.recupero ? "rec " + esc(e.recupero) : ""].filter(Boolean).join(" · ");
+  return `<div class="card" style="border-color:rgba(123,192,67,.35)">
+    <p style="font-weight:600;font-size:15px;margin:0 0 6px;line-height:1.35">🏃 ${esc(e.mezzo || "Corsa")}${e.contenuto ? " · " + esc(e.contenuto) : ""}</p>
+    <div style="display:flex;justify-content:space-between;align-items:baseline">
+      <h3>${e.ripetute} × ${e.distanza} m</h3>
+      <span class="et" style="margin:0">${meta}</span>
+    </div>
+    <p class="et" style="margin:4px 0 10px">volume ${(e.ripetute || 0) * (e.distanza || 0)} m · segna i tempi se li prendi</p>
+    <div class="tempi">${caselle}</div>
+    ${typeof bloccoSforzoPista === "function" ? bloccoSforzoPista(s.id, e) : ""}
+  </div>`;
+}
 function vistaPistaLanci(s) {
+  const mCorsa = corsaLanciSeduta(s);
   return `${bloccoRiscaldamento(s)}
   ${typeof bloccoPliometria === "function" ? bloccoPliometria(s) : ""}
   ${typeof bloccoCore === "function" ? bloccoCore(s) : ""}
   ${typeof bloccoSpeciali === "function" ? bloccoSpeciali(s) : ""}
   ${s.elementi.map(e => {
+    if (e.corsa) return _cardCorsaLanci(s, e);
     const fatte = (e.misure || []).filter(v => v !== null);
     const best = fatte.length ? Math.max(...fatte) : null;
     const caselle = (e.misure || []).map((v, i) =>
@@ -452,9 +490,9 @@ function vistaPistaLanci(s) {
       ${typeof bloccoSforzoPista === "function" ? bloccoSforzoPista(s.id, e) : ""}
     </div>`;
   }).join("")}
-  <div class="card" style="display:flex;justify-content:space-between;align-items:center">
+  <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
     <span class="et" style="margin:0">Lanci totali della seduta</span>
-    <b style="font-size:17px">${volumeLanciSeduta(s)}</b>
+    <b style="font-size:17px">${volumeLanciSeduta(s)}${mCorsa ? ` <span style="color:var(--verde)">· 🏃 ${mCorsa} m di corsa</span>` : ""}</b>
   </div>
   ${bloccoChiusura(s)}`;
 }

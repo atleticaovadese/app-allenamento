@@ -24,7 +24,8 @@ function _rigaValidaPista(r, gruppo) {
   if (!r) return false;
   if (r.fk) return (Array.isArray(r.fkBlocchi) && r.fkBlocchi.length > 0) || !!(r.contenuto && String(r.contenuto).trim());   // fartlek: blocchi veloce/piano a tempo
   if (r.seg) return Number(r.segSec) > 0 || Number(r.n) > 0 || !!(r.contenuto && String(r.contenuto).trim());   // segment run: corri a TEMPO, misuri i metri
-  if (gruppo === "lanci") return !!(r.mezzo && Number(r.n) > 0);
+  if (gruppo === "lanci") return r.corsa ? (Number(r.n) > 0 && Number(r.dist) > 0) : !!(r.mezzo && Number(r.n) > 0);   // corsa: n × metri
+  if (r.salti && gruppo !== "mezzo") return Number(r.n) > 0;   // SALTI (saltatori): conta il n° di salti, la rincorsa è facoltativa
   // mezzo: minuti O distanza (anche serie compatta "2x4x150") O anche solo del testo nel "Contenuto"
   if (gruppo === "mezzo") return Number(r.distanza) > 0 || (typeof _mzSet === "function" && !!_mzSet(r.distanza)) || Number(r.min) > 0 || !!(r.contenuto && String(r.contenuto).trim());
   // scala di distanze (es. 50-60 / 40-50-60): è lavoro esplicito, vale anche senza n° (= 1 blocco)
@@ -179,48 +180,174 @@ function riscLista(g) {
   return RISC_TIPI_PISTA.filter(([k]) => risc[k] && risc[k].on).map(([k, label]) => risc[k].prot || label);
 }
 
-// ---------- pliometria / policoncorrenza (dopo il riscaldamento) — condivisa vel + mezzo ----------
-const PLIO_MODI = [["balzi", "balzi"], ["metri", "m"], ["ostacoli", "ostacoli"]];
+// ---------- pliometria / policoncorrenza (dopo il riscaldamento) — condivisa vel + mezzo + lanci ----------
+// Ogni riga: { es, tipo: "balzi"|"lanci", int: "bassa"|"media"|"alta", serie, modo, q, rec }.
+// BALZI si contano in contatti a terra (balzi / ostacoli) o in metri; LANCI (palla medica, policoncorrenza) in n° di lanci.
+const PLIO_MODI = [["balzi", "balzi"], ["metri", "m"], ["ostacoli", "ostacoli"], ["lanci", "lanci"]];
+const PLIO_INT = [["bassa", "Bassa", "#7bc043"], ["media", "Media", "#e6a83c"], ["alta", "Alta", "#e05a5a"]];
 function _plioModoLab(m) { const x = PLIO_MODI.find(p => p[0] === m); return x ? x[1] : (m || ""); }
 function plioInit(g) { if (!g.plio) g.plio = []; return g.plio; }
-function plioRiassunto(g) { const p = (g.plio || []).filter(r => r.es); return p.length ? p.map(r => r.es).join(" · ") : "non impostata"; }
-// descrizione di una riga (per la seduta dell'atleta)
+function _plioEsc(v) { return String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;"); }
+function _plioNum(v) { const n = parseFloat(String(v == null ? "" : v).replace(",", ".")); return isNaN(n) ? 0 : n; }
+// dalla LIBRERIA Pliometria: tipo e intensità tipici dell'esercizio (gruppo 1 = estensivo, 5 = shock, med ball = lanci)
+function _plioLibInfo(nome) {
+  const lib = (typeof LIBRERIE !== "undefined" && LIBRERIE.pliometria) || [];
+  const k = String(nome || "").trim().toLowerCase(); if (!k) return null;
+  const x = lib.find(e => String(e.n).toLowerCase() === k); if (!x) return null;
+  const g = String(x.g || "");
+  if (/med ball|policoncorrenza/i.test(g)) return { tipo: "lanci", int: "media" };
+  if (/^1\.|estensiv/i.test(g)) return { tipo: "balzi", int: "bassa" };
+  if (/^5\.|shock|intensiv/i.test(g)) return { tipo: "balzi", int: "alta" };
+  return { tipo: "balzi", int: "media" };
+}
+// tipo della riga (le righe vecchie non l'hanno: lo deduco da libreria / nome)
+function plioTipo(r) {
+  if (!r) return "balzi";
+  if (r.tipo === "lanci" || r.tipo === "balzi") return r.tipo;
+  if (r.modo === "lanci") return "lanci";
+  const i = _plioLibInfo(r.es); if (i) return i.tipo;
+  return /lanci|lancio|palla|med\s?ball|throw|toss|scoop|slam/i.test(r.es || "") ? "lanci" : "balzi";
+}
+function plioInt(r) { if (r && r.int) return r.int; const i = _plioLibInfo(r && r.es); return i ? i.int : ""; }
+// volume di una riga: contatti a terra, metri di balzi, lanci
+function plioVolRiga(r) {
+  const out = { contatti: 0, metri: 0, lanci: 0 };
+  if (!r || !r.es) return out;
+  const q = _plioNum(r.q); if (!q) return out;
+  const tot = (_plioNum(r.serie) || 1) * q;
+  if (plioTipo(r) === "lanci") out.lanci = tot;
+  else if (r.modo === "metri") out.metri = tot;
+  else out.contatti = tot;
+  return out;
+}
+// totali di un elenco di righe (+ contatti per intensità)
+function plioTotali(lista) {
+  const t = { contatti: 0, metri: 0, lanci: 0, perInt: { bassa: 0, media: 0, alta: 0, "": 0 } };
+  (lista || []).forEach(r => { const v = plioVolRiga(r); t.contatti += v.contatti; t.metri += v.metri; t.lanci += v.lanci; t.perInt[plioInt(r) || ""] += v.contatti; });
+  return t;
+}
+function plioTotTxt(t, conInt) {
+  const p = [];
+  if (t.contatti) {
+    const det = conInt ? PLIO_INT.filter(([k]) => t.perInt[k]).map(([k, l]) => l.toLowerCase() + " " + t.perInt[k]) : [];
+    p.push(`<b>${t.contatti}</b> contatti${det.length > 1 ? " (" + det.join(" · ") + ")" : det.length === 1 ? " · intensità " + det[0].split(" ")[0] : ""}`);
+  }
+  if (t.metri) p.push(`<b>${t.metri}</b> m di balzi`);
+  if (t.lanci) p.push(`<b>${t.lanci}</b> lanci`);
+  return p.join(" · ");
+}
+function plioRiassunto(g) {
+  const p = (g.plio || []).filter(r => r.es);
+  if (!p.length) return "non impostata";
+  const t = plioTotali(p), tot = plioTotTxt(t, false).replace(/<\/?b>/g, "");
+  return p.map(r => r.es).join(" · ") + (tot ? " — " + tot : "");
+}
+function _plioIntBadge(k) {
+  const x = PLIO_INT.find(p => p[0] === k); if (!x) return "";
+  return `<span style="display:inline-block;font-size:11px;font-weight:600;padding:1px 7px;border-radius:9px;background:${x[2]}22;color:${x[2]};border:1px solid ${x[2]}55">${x[1]}</span>`;
+}
+// descrizione di una riga (report / seduta)
 function plioTxt(r) {
-  const q = (r.q || r.serie) ? (r.serie ? r.serie + "×" : "") + (r.q || "") + " " + _plioModoLab(r.modo) : "";
-  return r.es + (q ? " — " + q.trim() : "") + (r.rec ? " · rec " + r.rec : "");
+  const q = (r.q || r.serie) ? (r.serie ? r.serie + "×" : "") + (r.q || "") + " " + _plioModoLab(plioTipo(r) === "lanci" ? "lanci" : r.modo) : "";
+  const it = plioInt(r);
+  return r.es + (q ? " — " + q.trim() : "") + (it ? " · " + it : "") + (r.rec ? " · rec " + r.rec : "");
 }
 function apriPlio() {
   const g = riscGiorno(), plio = plioInit(g);   // riscGiorno = giorno attivo (pista o palestra)
-  const optModo = sel => PLIO_MODI.map(([k]) => `<option value="${k}" ${sel === k ? "selected" : ""}>${k}</option>`).join("");
-  const rows = plio.map((r, i) => `<tr>
-      <td><input value="${(r.es || "").replace(/"/g, "&quot;")}" placeholder="es. Balzi tra ostacoli" oninput="setPlioRigaVal(${i},'es',this.value)" style="min-width:150px"></td>
-      <td><input inputmode="numeric" value="${r.serie || ""}" placeholder="n°" oninput="setPlioRigaVal(${i},'serie',this.value)" style="min-width:44px"></td>
-      <td><select onchange="setPlioRiga(${i},'modo',this.value)">${optModo(r.modo || "balzi")}</select></td>
-      <td><input inputmode="numeric" value="${r.q || ""}" placeholder="quant." oninput="setPlioRigaVal(${i},'q',this.value)" style="min-width:56px"></td>
-      <td><input value="${(r.rec || "").replace(/"/g, "&quot;")}" placeholder="rec" oninput="setPlioRigaVal(${i},'rec',this.value)" style="min-width:56px"></td>
+  const lib = (typeof LIBRERIE !== "undefined" && LIBRERIE.pliometria) || [];
+  const isLanciLib = x => /med ball|policoncorrenza/i.test(String(x.g || ""));
+  _datalistEsercizi("plio-balzi", lib.filter(x => !isLanciLib(x)).map(x => x.n));
+  _datalistEsercizi("plio-lanci", lib.filter(isLanciLib).map(x => x.n));
+  const optInt = sel => `<option value="">—</option>` + PLIO_INT.map(([k, l]) => `<option value="${k}" ${sel === k ? "selected" : ""}>${l}</option>`).join("");
+  const optModo = sel => PLIO_MODI.filter(([k]) => k !== "lanci").map(([k]) => `<option value="${k}" ${sel === k ? "selected" : ""}>${k}</option>`).join("");
+  const riga = (r, i, tipo) => {
+    const it = plioInt(r), col = (PLIO_INT.find(p => p[0] === it) || [])[2];
+    return `<tr>
+      <td>${_campoEsercizio(r.es, tipo === "lanci" ? "plio-lanci" : "plio-balzi", `setPlioEs(${i},this.value)`, "min-width:130px;width:100%")}</td>
+      <td><select onchange="setPlioRiga(${i},'int',this.value)" style="width:88px${col ? ";border-color:" + col + ";color:" + col : ""}">${optInt(it)}</select></td>
+      <td><input inputmode="numeric" value="${_plioEsc(r.serie)}" placeholder="n°" oninput="setPlioRigaVal(${i},'serie',this.value)" style="width:52px"></td>
+      ${tipo === "lanci" ? `<td class="et" style="text-align:center">lanci</td>` : `<td><select onchange="setPlioRiga(${i},'modo',this.value)" style="width:96px">${optModo(r.modo || "balzi")}</select></td>`}
+      <td><input inputmode="numeric" value="${_plioEsc(r.q)}" placeholder="n°" oninput="setPlioRigaVal(${i},'q',this.value)" style="width:58px"></td>
+      <td><input value="${_plioEsc(r.rec)}" placeholder="rec" oninput="setPlioRigaVal(${i},'rec',this.value)" style="width:64px"></td>
       <td><button class="chiudi" style="font-size:14px" onclick="plioDelRiga(${i})" aria-label="Rimuovi">✕</button></td>
-    </tr>`).join("");
+    </tr>`;
+  };
+  const sezione = (tipo, titolo, sotto, esempio) => {
+    const idx = plio.map((r, i) => i).filter(i => plioTipo(plio[i]) === tipo);
+    const t = plioTotali(idx.map(i => plio[i]));
+    return `<div style="margin-top:14px;padding-top:10px;border-top:1px solid var(--line)">
+      <p style="font-weight:600;margin:0">${titolo}</p>
+      <p class="et" style="margin:2px 0 8px">${sotto}<br><i>${esempio}</i></p>
+      ${idx.length ? `<div class="p-scroll"><table class="ptab pista-w">
+        <thead><tr><th>Esercizio</th><th>Intensità</th><th>Serie</th><th>Conta</th><th>Quantità</th><th>Rec</th><th></th></tr></thead>
+        <tbody>${idx.map(i => riga(plio[i], i, tipo)).join("")}</tbody></table></div>` : ""}
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px">
+        <button class="btn btn-2" style="width:auto;padding:8px 14px" onclick="plioAddRiga('${tipo}')">＋ ${tipo === "lanci" ? "lancio" : "balzo"}</button>
+        <span class="et" id="plioTot-${tipo}">${plioTotTxt(t, true) ? "Totale: " + plioTotTxt(t, true) : ""}</span></div>
+    </div>`;
+  };
   mostraFoglio(`
     <div class="foglio-top"><h3>Pliometria / policoncorrenza</h3>
       <button class="chiudi" onclick="chiudiPlio()" aria-label="Chiudi">✕</button></div>
-    <p class="et" style="margin-bottom:8px">Esercizi da fare <b>dopo il riscaldamento</b>. Scegli l'esercizio, le serie, se contarlo in <b>balzi</b>, <b>metri</b> o <b>ostacoli</b>, e la quantità.<br>Es: <i>Balzi tra ostacoli 4 × 8 ostacoli · Salto in lungo da fermo 4 × 5 balzi · Balzi alternati 4 × 30 m · Cadute (drop) 4 × 6 balzi</i></p>
-    <details style="margin:0 0 10px"><summary style="cursor:pointer;color:var(--blu);font-size:13px;font-weight:600">ℹ️ Come dosare la pliometria (spiegazione)</summary>${typeof guidaPliometriaHTML === "function" ? guidaPliometriaHTML() : ""}</details>
-    <div class="p-scroll"><table class="ptab pista-w">
-      <thead><tr><th>Esercizio</th><th>Serie</th><th>Conta</th><th>Quantità</th><th>Rec</th><th></th></tr></thead>
-      <tbody>${rows}</tbody></table></div>
-    <button class="btn btn-2" style="width:auto;padding:8px 14px;margin-top:10px" onclick="plioAddRiga()">＋ esercizio</button>`);
+    <p class="et" style="margin-bottom:4px">Da fare <b>dopo il riscaldamento</b>. I <b>balzi</b> si contano in contatti a terra (o metri), i <b>lanci</b> a parte: così vedi il volume vero di ognuno. Scegli l'esercizio dalla libreria (o scrivilo): l'intensità si mette da sola, la puoi cambiare.</p>
+    <details style="margin:0 0 4px"><summary style="cursor:pointer;color:var(--blu);font-size:13px;font-weight:600">ℹ️ Come dosare la pliometria (spiegazione)</summary>${typeof guidaPliometriaHTML === "function" ? guidaPliometriaHTML() : ""}</details>
+    ${sezione("balzi", "🦘 Balzi (pliometria)", "Bassa = estensivi (skip, pogo, corda) · Media = balzi orizzontali/verticali, ostacoli · Alta = shock (drop/depth jump).", "Es: Pogo 3×20 balzi bassa · Balzi tra ostacoli 4×8 ostacoli media · Bounding 4×30 m · Drop jump 4×6 alta")}
+    ${sezione("lanci", "🏐 Lanci (palla medica / policoncorrenza)", "Si contano i lanci. Bassa = palla leggera, tecnica · Media = lanci esplosivi · Alta = massimali / palla pesante.", "Es: Lancio dorsale 4×5 · Lancio frontale dal petto 3×8 · Slam 3×6")}
+    <div class="card" id="plioTot-all" style="margin:14px 0 0;padding:10px 12px">${_plioTotSeduta(plio)}</div>`);
 }
-function plioAddRiga() { plioInit(riscGiorno()).push({ es: "", serie: "", modo: "balzi", q: "", rec: "" }); if (typeof salvaCustom === "function") salvaCustom(); apriPlio(); }
+// riquadro totale seduta + avvisi di dosaggio
+function _plioTotSeduta(plio) {
+  const t = plioTotali(plio), txt = plioTotTxt(t, true);
+  if (!txt) return `<p class="et" style="margin:0;color:var(--txt3)">Aggiungi balzi o lanci: qui vedi il totale della seduta.</p>`;
+  const avviso = t.contatti > 140 ? `<p class="et" style="margin:8px 0 0;color:var(--rosso)">⚠ ${t.contatti} contatti: sopra i ~140 a seduta. Va bene solo se sono quasi tutti a bassa intensità (estensivi).</p>`
+    : (t.perInt.alta > 60 ? `<p class="et" style="margin:8px 0 0;color:var(--ambra,#e6a83c)">⚠ ${t.perInt.alta} contatti ad alta intensità: per lo shock di solito si sta sotto i ~40-60.</p>` : "");
+  return `<p class="et" style="margin:0">Seduta: ${txt}</p>${avviso}`;
+}
+// aggiorna i totali SENZA ridisegnare il foglio (così non si perde il campo in cui stai scrivendo)
+function _plioAggiornaTot() {
+  try {
+    const plio = plioInit(riscGiorno());
+    ["balzi", "lanci"].forEach(tipo => {
+      const el = document.getElementById("plioTot-" + tipo); if (!el) return;
+      const txt = plioTotTxt(plioTotali(plio.filter(r => plioTipo(r) === tipo)), true);
+      el.innerHTML = txt ? "Totale: " + txt : "";
+    });
+    const all = document.getElementById("plioTot-all"); if (all) all.innerHTML = _plioTotSeduta(plio);
+  } catch (e) { }
+}
+function plioAddRiga(tipo) {
+  tipo = tipo === "lanci" ? "lanci" : "balzi";
+  plioInit(riscGiorno()).push({ es: "", tipo, int: "", serie: "", modo: tipo === "lanci" ? "lanci" : "balzi", q: "", rec: "" });
+  if (typeof salvaCustom === "function") salvaCustom(); apriPlio();
+}
+// esercizio scelto: se è in libreria metto l'intensità tipica (solo se non già scelta)
+function setPlioEs(i, v) {
+  const r = plioInit(riscGiorno())[i]; if (!r) return;
+  r.es = v; if (!r.tipo) r.tipo = plioTipo(r);
+  const inf = _plioLibInfo(v); if (inf && !r.int) r.int = inf.int;
+  if (typeof salvaCustom === "function") salvaCustom(); apriPlio();
+}
 function plioDelRiga(i) { const p = plioInit(riscGiorno()); if (i >= 0 && i < p.length) p.splice(i, 1); if (typeof salvaCustom === "function") salvaCustom(); apriPlio(); }
-function setPlioRiga(i, campo, v) { plioInit(riscGiorno())[i][campo] = v; if (typeof salvaCustom === "function") salvaCustom(); apriPlio(); }
-function setPlioRigaVal(i, campo, v) { plioInit(riscGiorno())[i][campo] = v; if (typeof salvaCustom === "function") salvaCustom(); }
+function setPlioRiga(i, campo, v) { const r = plioInit(riscGiorno())[i]; if (!r) return; if (!r.tipo) r.tipo = plioTipo(r); r[campo] = v; if (typeof salvaCustom === "function") salvaCustom(); apriPlio(); }
+function setPlioRigaVal(i, campo, v) { const r = plioInit(riscGiorno())[i]; if (!r) return; if (!r.tipo) r.tipo = plioTipo(r); r[campo] = v; if (typeof salvaCustom === "function") salvaCustom(); _plioAggiornaTot(); }
 function chiudiPlio() { chiudiScheda(); disegna(); }
-// blocco pliometria nella seduta dell'atleta (dopo il riscaldamento)
+// blocco pliometria nella seduta dell'atleta (dopo il riscaldamento): balzi e lanci separati, intensità, totali
 function bloccoPliometria(s) {
   const p = (s.plio || []).filter(r => r.es);
   if (!p.length) return "";
-  return `<div class="card"><p class="et" style="margin-bottom:6px">Pliometria / policoncorrenza (dopo il riscaldamento)</p>
-    ${p.map(r => `<div style="padding:5px 0${r === p[p.length - 1] ? "" : ";border-bottom:1px solid var(--line)"}"><b>${r.es}</b>${(r.q || r.serie) ? ` <span class="et">${(r.serie ? r.serie + "×" : "") + (r.q || "") + " " + _plioModoLab(r.modo)}${r.rec ? " · rec " + r.rec : ""}</span>` : ""}</div>`).join("")}</div>`;
+  const riga = (r, ultimo) => {
+    const tipo = plioTipo(r), q = (r.q || r.serie) ? (r.serie ? r.serie + "×" : "") + (r.q || "") + " " + _plioModoLab(tipo === "lanci" ? "lanci" : r.modo) : "";
+    return `<div style="padding:6px 0${ultimo ? "" : ";border-bottom:1px solid var(--line)"};display:flex;justify-content:space-between;gap:8px;align-items:baseline">
+      <div style="min-width:0"><b>${_plioEsc(r.es)}</b>${q ? ` <span class="et">${_plioEsc(q.trim())}${r.rec ? " · rec " + _plioEsc(r.rec) : ""}</span>` : ""}</div>${_plioIntBadge(plioInt(r))}</div>`;
+  };
+  const gruppo = (tipo, titolo) => {
+    const g = p.filter(r => plioTipo(r) === tipo); if (!g.length) return "";
+    return `<p class="et" style="margin:8px 0 2px;font-weight:600">${titolo}</p>${g.map((r, i) => riga(r, i === g.length - 1)).join("")}`;
+  };
+  const tot = plioTotTxt(plioTotali(p), true);
+  return `<div class="card"><p class="et" style="margin-bottom:2px">Pliometria / policoncorrenza (dopo il riscaldamento)</p>
+    ${gruppo("balzi", "🦘 Balzi")}${gruppo("lanci", "🏐 Lanci")}
+    ${tot ? `<p class="et" style="margin:8px 0 0;color:var(--txt3)">Totale: ${tot}</p>` : ""}</div>`;
 }
 
 // Guida alla PLIOMETRIA (spiegazione + come dosarla). Usata nella libreria Pliometria e nella finestra di programmazione.
@@ -1028,8 +1155,11 @@ function _scalaMult(s) {
   const parts = String(mm[2]).split(/[-\/,]/).map(x => parseFloat(String(x).replace(",", "."))).filter(x => x > 0);
   return (mult > 1 && parts.length > 1) ? mult : 1;
 }
+// n° di SALTI della settimana (righe col flag 🦘): i saltatori contano i salti, non i metri
+function saltiSett(sett) { return (sett.righe || []).reduce((t, r) => t + (r && r.salti ? (Number(r.n) || 0) : 0), 0); }
 function volumeSett(sett) {
   return (sett.righe || []).reduce((t, r) => {
+    if (r && r.salti) return t;   // i salti non sono metri di corsa
     const sc = _scalaDist(r.distanza);
     if (sc) return t + sc.reduce((a, d) => a + d, 0) * (Number(r.n) || 1) * _scalaMult(r.distanza);   // scala: (40+50+60) × blocchi × moltiplicatore
     return t + (Number(r.distanza) || 0) * (Number(r.n) || 0);
@@ -1096,6 +1226,21 @@ function pistaStepPerc(s, i, delta) {
   savePista(); disegna();
 }
 function pistaAddRiga(s) { pistaInit().mesocicli[S.pistaMeso].giorni[S.pistaGiorno].settimane[s].righe.push(rigaVuota()); savePista(); disegna(); }
+// flag 🦘 SALTI su una riga (saltatori): la riga conta il n° di salti; "Distanza" diventa la rincorsa (facoltativa)
+function pistaToggleSalti(s, i) {
+  const r = pistaInit().mesocicli[S.pistaMeso].giorni[S.pistaGiorno].settimane[s].righe[i];
+  if (!r) return;
+  r.salti = !r.salti;
+  if (r.salti) { r.seg = false; r.fk = false; }
+  savePista(); disegna();
+}
+// flag 🏃 CORSA su una riga dei lanciatori: la riga conta i METRI (n × distanza) invece dei lanci
+function pistaToggleCorsa(s, i) {
+  const r = pistaInit().mesocicli[S.pistaMeso].giorni[S.pistaGiorno].settimane[s].righe[i];
+  if (!r) return;
+  r.corsa = !r.corsa; r._corsaMan = true;   // scelta esplicita del coach: non la cambio più in automatico
+  savePista(); disegna();
+}
 // trasforma una riga in SEGMENT RUN (corri a tempo, misuri i metri) o la riporta a riga normale
 function pistaSetSeg(s, i, on) {
   const r = pistaInit().mesocicli[S.pistaMeso].giorni[S.pistaGiorno].settimane[s].righe[i];
@@ -1315,22 +1460,24 @@ function vistaProgrammaPista() {
     const scar = isScaricoIdx(m, s);
     const nota = (sett.nota || "").trim();
     const righe = sett.righe.map((r, i) => {
-      const sc = _scalaDist(r.distanza);
-      const t = sc ? null : pistaTempo(r.distanza, r.perc);
+      const salti = !!r.salti;
+      const sc = salti ? null : _scalaDist(r.distanza);
+      const t = (sc || salti) ? null : pistaTempo(r.distanza, r.perc);
       const ms = t && r.distanza ? (Number(r.distanza) / t) : null;
-      const tCell = sc ? sc.map(d => { const tt = pistaTempo(d, r.perc); return tt != null ? tt.toFixed(2) : "—"; }).join("·") : (t != null ? t.toFixed(2) : "—");
-      return `<tr>
-        <td><input value="${(r.contenuto || "").replace(/"/g, "&quot;")}" placeholder="lavoro" oninput="setPistaRigaVal(${s},${i},'contenuto',this.value)" style="min-width:120px"></td>
-        <td><input value="${r.distanza || ""}" placeholder="m · o 40-50-60" oninput="setPistaRigaVal(${s},${i},'distanza',this.value)" onchange="disegna()" style="min-width:58px" title="Un numero (60) o una scala di distanze: 40-50-60"></td>
+      const tCell = salti ? "—" : sc ? sc.map(d => { const tt = pistaTempo(d, r.perc); return tt != null ? tt.toFixed(2) : "—"; }).join("·") : (t != null ? t.toFixed(2) : "—");
+      const btnSalti = `<button type="button" onclick="pistaToggleSalti(${s},${i})" title="${salti ? "Riga di SALTI (conta i salti). Tocca per tornare a corsa (metri)" : "Segna come SALTI: conta i salti invece dei metri"}" style="height:30px;padding:0 7px;border-radius:6px;cursor:pointer;font-size:14px;border:1px solid ${salti ? "var(--blu)" : "var(--line2,#2a3550)"};background:${salti ? "rgba(77,154,255,.18)" : "transparent"};opacity:${salti ? 1 : .55}">🦘</button>`;
+      return `<tr${salti ? ' style="background:rgba(77,154,255,.06)"' : ""}>
+        <td><div style="display:flex;gap:4px;align-items:center">${btnSalti}<input value="${(r.contenuto || "").replace(/"/g, "&quot;")}" placeholder="${salti ? "es. salti in lungo" : "lavoro"}" oninput="setPistaRigaVal(${s},${i},'contenuto',this.value)" style="min-width:120px"></div></td>
+        <td><input value="${r.distanza || ""}" placeholder="${salti ? "rincorsa" : "m · o 40-50-60"}" oninput="setPistaRigaVal(${s},${i},'distanza',this.value)" onchange="disegna()" style="min-width:58px" title="${salti ? "Rincorsa (facoltativa): es. 8 passi o 12 m" : "Un numero (60) o una scala di distanze: 40-50-60"}"></td>
         <td>${typeof _stepCell === "function" ? _stepCell(r.n, "n°", "pistaStepN(" + s + "," + i + ",-1)", "pistaStepN(" + s + "," + i + ",1)", "setPistaRigaVal(" + s + "," + i + ",'n',this.value)", "40px") : `<input inputmode="numeric" value="${r.n || ""}" placeholder="n°" oninput="setPistaRigaVal(${s},${i},'n',this.value)" onchange="disegna()" style="min-width:52px">`}</td>
         <td><input value="${(r.rec || "").replace(/"/g, "&quot;")}" placeholder="${sc ? "rec rip" : "rec"}" oninput="setPistaRigaVal(${s},${i},'rec',this.value)" style="min-width:66px">${sc ? `<input value="${(r.recSerie || "").replace(/"/g, "&quot;")}" placeholder="rec blocco" title="Recupero tra un blocco e l'altro" oninput="setPistaRigaVal(${s},${i},'recSerie',this.value)" style="min-width:66px;margin-top:4px">` : ""}</td>
-        <td><div style="display:flex;align-items:center;gap:2px">
+        <td>${salti ? `<span class="et" style="display:block;text-align:center;color:var(--blu);font-weight:600">🦘 salti</span>` : `<div style="display:flex;align-items:center;gap:2px">
           <button type="button" onclick="pistaStepPerc(${s},${i},-2.5)" title="−2.5%" style="width:24px;height:30px;flex:none;padding:0;border:1px solid var(--line2,#2a3550);background:var(--card2,#171c28);color:var(--txt,#e6ebf5);border-radius:6px;font-size:15px;font-weight:700;cursor:pointer">−</button>
           <input inputmode="decimal" value="${r.perc || ""}" placeholder="%" oninput="setPistaRigaVal(${s},${i},'perc',this.value)" onchange="disegna()" style="width:42px;min-width:42px;text-align:center">
           <button type="button" onclick="pistaStepPerc(${s},${i},2.5)" title="+2.5%" style="width:24px;height:30px;flex:none;padding:0;border:1px solid var(--line2,#2a3550);background:var(--card2,#171c28);color:var(--txt,#e6ebf5);border-radius:6px;font-size:15px;font-weight:700;cursor:pointer">＋</button>
-        </div></td>
+        </div>`}</td>
         <td class="pauto">${tCell}</td>
-        <td class="pauto">${sc ? "scala" : (ms != null ? ms.toFixed(2) : "—")}</td>
+        <td class="pauto">${salti ? "—" : sc ? "scala" : (ms != null ? ms.toFixed(2) : "—")}</td>
         <td><button class="chiudi" style="font-size:14px" onclick="pistaDelRiga(${s},${i})" aria-label="Rimuovi">✕</button></td>
       </tr>`;
     }).join("");
@@ -1346,9 +1493,9 @@ function vistaProgrammaPista() {
       </table></div>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
         <button class="btn btn-2" style="width:auto;padding:8px 14px" onclick="pistaAddRiga(${s})">＋ riga</button>
-        <span class="et">Volume: <b style="color:var(--verde);font-size:14px">${volumeSett(sett).toLocaleString("it-IT")} m</b></span>
+        <span class="et">Volume: <b style="color:var(--verde);font-size:14px">${volumeSett(sett).toLocaleString("it-IT")} m</b>${saltiSett(sett) ? ` · <b style="color:var(--blu);font-size:14px">🦘 ${saltiSett(sett)} salti</b>` : ""}</span>
       </div>
-      ${s === 0 ? `<p class="et" style="margin-top:6px">💡 In <b>Distanza</b> puoi scrivere una <b>scala</b>, es. <b>40-50-60</b>: con n°=3 l'atleta fa 40-50-60 ripetuto 3 volte (volume e tempi calcolati per ogni distanza).</p>` : ""}
+      ${s === 0 ? `<p class="et" style="margin-top:6px">💡 In <b>Distanza</b> puoi scrivere una <b>scala</b>, es. <b>40-50-60</b>: con n°=3 l'atleta fa 40-50-60 ripetuto 3 volte (volume e tempi calcolati per ogni distanza). Per i <b>saltatori</b> tocca <b>🦘</b> sulla riga: conta i <b>salti</b> (n°) invece dei metri, e in Distanza scrivi la rincorsa.</p>` : ""}
       ${s > 0 && !scar ? `<div style="display:flex;gap:6px;align-items:center;margin-top:8px;flex-wrap:wrap">
         <span class="et" style="margin:0">↑ da sett. ${s}:</span>
         <select id="pgt-${s}" onchange="progSwitch('pgt-${s}','pgp-${s}')" style="padding:7px 8px;width:auto;flex:none"><option value="volume">Volume</option><option value="intensita">Intensità</option></select>

@@ -10,7 +10,7 @@ function sedutaDaId(id) { return DEMO.sedute.find(s => s.id === id) || (typeof s
 function _bozzaKey(s) { return "metis_bozza:" + (s.atletaId || (S.utente && S.utente.atletaId) || "") + ":" + s.id; }
 function _datiBozza(s) {
   return s.tipo === "pista"
-    ? { elementi: (s.elementi || []).map(e => ({ distanza: e.distanza, ripetute: e.ripetute, mezzo: e.mezzo, tempi: e.tempi, misure: e.misure, seg: !!e.seg, misureSeg: e.misureSeg, fk: !!e.fk, fkBlocchi: e.fkBlocchi, contenuto: e.contenuto || "", rpe: e.rpe, nonCompletato: !!e.nonCompletato, notaAtleta: e.notaAtleta || "" })) }
+    ? { elementi: (s.elementi || []).map(e => ({ distanza: e.distanza, ripetute: e.ripetute, mezzo: e.mezzo, tempi: e.tempi, misure: e.misure, salti: !!e.salti, misureSalti: e.misureSalti, corsa: !!e.corsa, seg: !!e.seg, misureSeg: e.misureSeg, fk: !!e.fk, fkBlocchi: e.fkBlocchi, contenuto: e.contenuto || "", rpe: e.rpe, nonCompletato: !!e.nonCompletato, notaAtleta: e.notaAtleta || "" })) }
     : { esercizi: (s.esercizi || []).map(x => ({ nome: x.nome, vbt: x.vbt, fatte: x.fatte, pesoFatto: x.pesoFatto, rpe: x.rpe, nonCompletato: !!x.nonCompletato, serieFatte: x.serieFatte, repFatte: x.repFatte, notaAtleta: x.notaAtleta || "" })) };
 }
 function salvaBozzaSeduta(s) {
@@ -46,6 +46,7 @@ function applicaBozza(s) {
       if (de.tempi) e.tempi = de.tempi;
       if (de.misure) e.misure = de.misure;
       if (de.misureSeg) e.misureSeg = de.misureSeg;
+      if (de.misureSalti) e.misureSalti = de.misureSalti;
       if (de.fkBlocchi) e.fkBlocchi = de.fkBlocchi;
       if (de.rpe != null) e.rpe = de.rpe;
       if (de.nonCompletato) { e.nonCompletato = true; e.notaAtleta = de.notaAtleta || ""; }
@@ -148,7 +149,38 @@ function mostraSchedaEsercizio(nome) {
 // recupero in secondi -> "3'" oppure "1'30"
 function fmtRec(sec) { if (!sec) return ""; const m = Math.floor(sec / 60), s = sec % 60; return s ? m + "'" + String(s).padStart(2, "0") : m + "'"; }
 function volumeKg(x) { return x.peso ? x.serie * x.rep * x.peso : null; }
-function volumePista(s) { return (s.elementi || []).reduce((t, e) => t + (e.scala ? (e.distanze || []).reduce((a, d) => a + Number(d), 0) : e.ripetute * e.distanza), 0); }
+function volumePista(s) { return (s.elementi || []).reduce((t, e) => t + (e.salti || e.misure ? 0 : e.scala ? (e.distanze || []).reduce((a, d) => a + Number(d), 0) : (Number(e.ripetute) || 0) * (Number(e.distanza) || 0)), 0); }
+// n° di salti della seduta (righe 🦘 dei saltatori)
+function saltiSeduta(s) { return (s.elementi || []).reduce((t, e) => t + (e.salti ? (Number(e.ripetute) || 0) : 0), 0); }
+// card SALTI: n° salti, rincorsa, misure facoltative (m) — la migliore in verde
+function _cardSaltiPista(s, e) {
+  const esc = v => String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+  const mis = e.misureSalti || [];
+  const fatte = mis.filter(v => v != null), best = fatte.length ? Math.max.apply(null, fatte) : null;
+  const caselle = mis.map((v, i) => `<input class="tempo avanza${best != null && v === best ? " bene" : ""}" inputmode="decimal" value="${v == null ? "" : v}" placeholder="m"
+      onchange="segnaMisuraSalto('${s.id}','${e.id}',${i},this)">`).join("");
+  const meta = [e.rincorsa ? "rincorsa " + esc(e.rincorsa) : "", e.recupero ? "rec " + esc(e.recupero) : ""].filter(Boolean).join(" · ");
+  return `<div class="card" style="border-color:rgba(77,154,255,.35)">
+    ${e.contenuto ? `<p style="font-weight:600;font-size:15px;margin:0 0 6px;line-height:1.35">${esc(e.contenuto)}</p>` : ""}
+    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
+      <h3 style="margin:0">🦘 ${e.ripetute} salti</h3>
+      <span class="et" style="margin:0">${meta}</span>
+    </div>
+    <p class="et" style="margin:6px 0 6px">Se vuoi, segna le misure (m)${best != null ? ` · <b style="color:var(--verde)">meglio ${best.toFixed(2)} m</b>` : ""}</p>
+    <div class="tempi">${caselle}</div>
+    ${bloccoSforzoPista(s.id, e)}
+  </div>`;
+}
+function segnaMisuraSalto(sid, eid, i, el) {
+  const s = sedutaDaId(sid), e = s && (s.elementi || []).find(x => x.id === eid);
+  if (!e) return;
+  if (!Array.isArray(e.misureSalti)) e.misureSalti = [];
+  const val = (el && el.value !== undefined) ? el.value : el;
+  const n = parseFloat(String(val).replace(",", "."));
+  e.misureSalti[i] = isNaN(n) ? null : n;
+  if (typeof salvaBozzaSeduta === "function") salvaBozzaSeduta(s);
+  if (typeof _avanzaCasella === "function") _avanzaCasella(el, disegna); else disegna();
+}
 
 // card per una SCALA di distanze (es. 3 × 40-50-60): un blocco per volta, ogni ripetuta con la sua distanza e il suo obiettivo
 function _cardScalaPista(s, e) {
@@ -213,6 +245,7 @@ function vistaPista(s) {
   ${typeof bloccoCore === "function" ? bloccoCore(s) : ""}
   ${typeof bloccoSpeciali === "function" ? bloccoSpeciali(s) : ""}
   ${s.elementi.map(e => {
+    if (e.salti) return _cardSaltiPista(s, e);   // salti (saltatori): si contano i salti
     if (e.scala) return _cardScalaPista(s, e);   // scala di distanze (40-50-60 × n)
     const caselle = e.tempi.map((t, i) => _tbox(s.id, e.id, i, t, e.distanza, e.target)).join("");
     const meta = [e.percentuale != null ? e.percentuale + "%" : "", e.recupero ? "rec " + e.recupero : ""].filter(Boolean).join(" · ");
@@ -228,9 +261,9 @@ function vistaPista(s) {
       ${bloccoSforzoPista(s.id, e)}
     </div>`;
   }).join("")}
-  <div class="card" style="display:flex;justify-content:space-between;align-items:center">
+  <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
     <span class="et" style="margin:0">Volume totale della seduta</span>
-    <b style="font-size:17px">${volumePista(s)} m</b>
+    <b style="font-size:17px">${volumePista(s) || !saltiSeduta(s) ? volumePista(s) + " m" : ""}${saltiSeduta(s) ? `${volumePista(s) ? " · " : ""}<span style="color:var(--blu)">🦘 ${saltiSeduta(s)} salti</span>` : ""}${(typeof plioTotali === "function" && (s.plio || []).length) ? (() => { const t = plioTotali(s.plio); return t.contatti || t.lanci ? `<span class="et" style="display:block;text-align:right;font-weight:400;margin-top:2px">+ pliometria: ${[t.contatti ? t.contatti + " contatti" : "", t.lanci ? t.lanci + " lanci" : ""].filter(Boolean).join(" · ")}</span>` : ""; })() : ""}</b>
   </div>
   ${bloccoChiusura(s)}`;
 }
@@ -736,7 +769,7 @@ async function chiudiSeduta(sid) {
   }
   // lanci: registra mezzo / attrezzo / n. lanci / miglior misura → registro lanci
   if (s.lanci && typeof registraLancio === "function") {
-    (s.elementi || []).forEach(e => {
+    (s.elementi || []).filter(e => !e.corsa).forEach(e => {   // le righe di CORSA dei lanciatori non sono lanci
       const fatte = (e.misure || []).filter(v => v !== null);
       registraLancio(aid, e.mezzo, e.kg, e.tipo, e.lanci, fatte.length ? Math.max(...fatte) : null);
     });

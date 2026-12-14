@@ -2469,6 +2469,17 @@ function _cardSvolta(sv) {
         const titolo = (e.contenuto ? String(e.contenuto).replace(/&/g, "&amp;").replace(/</g, "&lt;") : "") || `${e.blocchi}×(${(e.scala || []).join("-")})`;
         return riga(titolo, `${e.blocchi}×(${(e.scala || []).join("-")}) m`, dett, "", "var(--txt2)", e);
       }
+      // SALTI (saltatori): n° salti + misure facoltative (la migliore è la più lunga)
+      if (e.salti) {
+        const f = (e.misureSalti || []).filter(v => v != null), best = f.length ? Math.max(...f) : null;
+        const tit = e.contenuto ? String(e.contenuto).replace(/&/g, "&amp;").replace(/</g, "&lt;") : "Salti";
+        return riga(`🦘 ${tit}`, `${e.ripetute} salti${e.rincorsa ? " · rincorsa " + String(e.rincorsa).replace(/</g, "&lt;") : ""}`, f.length ? "misure " + f.map(m => Number(m).toFixed(2)).join(" · ") : "", best != null ? best.toFixed(2) + " m" : "", "var(--blu)", e);
+      }
+      // CORSA dei lanciatori: n × metri con i tempi (sprint)
+      if (e.corsa) {
+        const f = (e.tempi || []).filter(v => v != null), best = f.length ? Math.min(...f) : null;
+        return riga(`🏃 ${e.mezzo || "Corsa"}`, `${e.ripetute}×${e.distanza} m`, f.length ? "tempi " + f.map(t => Number(t).toFixed(2)).join(" · ") : "", best != null ? best.toFixed(2) : "", "var(--verde)", e);
+      }
       // lanci: misure in metri (il migliore è il più lungo)
       if (e.misure && e.misure.length) {
         const f = e.misure.filter(v => v != null), best = f.length ? Math.max(...f) : null;
