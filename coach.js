@@ -2497,7 +2497,7 @@ function _cardSvolta(sv) {
   }
   return `<div class="card">
     <div style="display:flex;justify-content:space-between;align-items:baseline">
-      <h3 style="font-size:16px">${dl(sv.data)} · ${sv.tipo === "pista" ? "Pista" : "Palestra"}${sv.giorno ? " · g" + sv.giorno : ""}</h3>
+      <h3 style="font-size:16px">${dl(sv.data)} · ${sv.tipo === "pista" ? "Pista" : "Palestra"}${sv.giorno ? " · g" + sv.giorno : ""}${sv.tipo === "pista" && sv.atleta_id && DEMO.fcSedute && DEMO.fcSedute[sv.atleta_id] && DEMO.fcSedute[sv.atleta_id][sv.data] ? ` <span title="frequenza cardiaca caricata" style="font-size:13px">❤️</span>` : ""}</h3>
       <span class="et">${sv.durata_min ? sv.durata_min + "′" : ""}${sv.rpe ? " · RPE " + sv.rpe : ""}</span></div>
     ${sv.fastidi ? `<p class="et" style="color:var(--rosso);margin-top:4px">⚠ fastidio segnalato</p>` : ""}
     <div style="margin-top:8px">${corpo || `<span class="et">Nessun dato inserito.</span>`}</div>

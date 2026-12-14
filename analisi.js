@@ -589,7 +589,7 @@ function andaMetriche(a, cat) {
 const DIST_ANDA = [10, 20, 30, 40, 50, 60, 80, 100, 120, 150, 180, 200, 220, 250, 280, 300, 350, 400, 500, 600, 800, 1000, 1200, 1500, 1600, 2000, 3000, 5000, 10000];
 const MET_PISTA = [["tempo", "Tempo (s)"], ["volume", "Volume (m)"], ["velocita", "Vel (m/s)"]];
 const MET_PAL = [["serie", "Serie"], ["rep", "Rep"], ["peso", "Peso (kg)"], ["volume", "Volume (kg)"], ["rpe", "RPE"], ["vbt", "VBT (m/s)"]];
-let andaPistaState = { atletaRif: "", distanza: 60, metrica: "tempo", seg: false, fk: false };
+let andaPistaState = { atletaRif: "", distanza: 60, metrica: "tempo", seg: false, fk: false, fc: false, fcData: "" };
 let andaPalState = { atletaRif: "", esercizio: "", metrica: "peso", kg: "" };
 function _distPiuDati(id) {
   const c = _distConteggio(id);   // per numero di SEDUTE (date distinte): meglio per vedere l'andamento
@@ -598,15 +598,38 @@ function _distPiuDati(id) {
 }
 function setAndaPiAtleta(id) {
   andaPistaState.atletaRif = id;
-  andaPistaState.seg = false; andaPistaState.fk = false;   // nuovo atleta: riparti dalla vista tempi
+  andaPistaState.seg = false; andaPistaState.fk = false; andaPistaState.fc = false; andaPistaState.fcData = "";   // nuovo atleta: riparti dalla vista tempi
   const dd = id ? pistaLogDistanze(id) : [];   // se la distanza scelta non ha dati per lui, vai su quella più ricca
   if (dd.length && !dd.includes(andaPistaState.distanza)) andaPistaState.distanza = _distPiuDati(id) || dd[0];
   disegna();
 }
 function setAndaPiDist(d) { andaPistaState.distanza = Number(d); disegna(); }
 function setAndaPiMetrica(m) { andaPistaState.metrica = m; disegna(); }
-function setAndaPiSeg(on) { andaPistaState.seg = (on === true || on === "true" || on === "on"); if (andaPistaState.seg) andaPistaState.fk = false; disegna(); }
-function setAndaPiFk(on) { andaPistaState.fk = (on === true || on === "true" || on === "on"); if (andaPistaState.fk) andaPistaState.seg = false; disegna(); }
+function setAndaPiSeg(on) { andaPistaState.seg = (on === true || on === "true" || on === "on"); if (andaPistaState.seg) { andaPistaState.fk = false; andaPistaState.fc = false; } disegna(); }
+function setAndaPiFk(on) { andaPistaState.fk = (on === true || on === "true" || on === "on"); if (andaPistaState.fk) { andaPistaState.seg = false; andaPistaState.fc = false; } disegna(); }
+function setAndaPiFc(on) { andaPistaState.fc = (on === true || on === "true" || on === "on"); if (andaPistaState.fc) { andaPistaState.seg = false; andaPistaState.fk = false; } S.fcSedSel = null; disegna(); }
+function setAndaPiFcData(d) { andaPistaState.fcData = d; S.fcSedSel = null; disegna(); }
+// date (più recenti prima) degli allenamenti con la frequenza cardiaca caricata
+function _fcDateAtleta(id) { return Object.keys((DEMO.fcSedute && DEMO.fcSedute[id]) || {}).sort().reverse(); }
+// corpo FREQUENZA: scegli uno degli allenamenti svolti con l'FC e la vedi coi tempi delle ripetute
+function _andaFcCorpo(atl) {
+  const date = _fcDateAtleta(atl.id);
+  if (!date.length) return `<div class="card"><p class="et">Nessun allenamento con la <b>frequenza cardiaca</b>. Compare qui quando l'atleta carica il file dell'orologio dentro la sua seduta di pista.</p></div>`;
+  if (!date.includes(andaPistaState.fcData)) andaPistaState.fcData = date[0];
+  const svAll = (DEMO.seduteSvolte && DEMO.seduteSvolte[atl.id]) || [];
+  const descr = d => {
+    const sv = svAll.find(x => x.data === d && x.tipo === "pista");
+    const el = ((sv && sv.dati && sv.dati.elementi) || []).filter(e => e && Array.isArray(e.tempi) && !e.misure);
+    const txt = el.map(e => (e.contenuto ? e.contenuto : Array.isArray(e.scala) ? (e.blocchi || 1) + "×(" + e.scala.join("-") + ")" : (e.ripetute || (e.tempi || []).length) + "×" + e.distanza)).join(" + ");
+    return (typeof fmtDataAnno === "function" ? fmtDataAnno(d) : d) + (txt ? " · " + txt : "");
+  };
+  const d = andaPistaState.fcData;
+  const sv = svAll.find(x => x.data === d && x.tipo === "pista");
+  const s = { id: "fc-" + atl.id + "-" + d, tipo: "pista", atletaId: atl.id, dataISO: d, elementi: (sv && sv.dati && sv.dati.elementi) || [] };
+  return `<div class="card"><label class="lab">Allenamento</label>
+      <select onchange="setAndaPiFcData(this.value)" style="margin-top:6px">${date.map(x => `<option value="${x}" ${x === d ? "selected" : ""}>${String(descr(x)).replace(/</g, "&lt;")}</option>`).join("")}</select></div>
+    ${typeof _fcSedutaBlocco === "function" ? _fcSedutaBlocco(s, { soloLettura: true }) : ""}`;
+}
 // segment run / fartlek di un atleta, in ordine di data
 function segLogVoci(atletaId) {
   return (DEMO.segLog || []).filter(l => l.atletaId === atletaId)
@@ -620,10 +643,12 @@ function fkLogVoci(atletaId) {
 function _andaSegToggle(atl) {
   const hasSeg = (DEMO.segLog || []).some(l => l.atletaId === atl.id);
   const hasFk = (DEMO.fkLog || []).some(l => l.atletaId === atl.id);
-  if (!hasSeg && !hasFk) return "";
+  const hasFc = _fcDateAtleta(atl.id).length > 0;
+  if (!hasSeg && !hasFk && !hasFc) return "";
   return `<div class="card"><div style="display:flex;gap:18px;flex-wrap:wrap">
     ${hasSeg ? `<label class="check" style="margin:0"><input type="checkbox" ${andaPistaState.seg ? "checked" : ""} onchange="setAndaPiSeg(this.checked)"><span>🏁 Segment run</span></label>` : ""}
     ${hasFk ? `<label class="check" style="margin:0"><input type="checkbox" ${andaPistaState.fk ? "checked" : ""} onchange="setAndaPiFk(this.checked)"><span>🔀 Fartlek</span></label>` : ""}
+    ${hasFc ? `<label class="check" style="margin:0"><input type="checkbox" ${andaPistaState.fc ? "checked" : ""} onchange="setAndaPiFc(this.checked)"><span>❤️ Frequenza</span></label>` : ""}
   </div></div>`;
 }
 // corpo andamento FARTLEK: distanza totale (e veloce) nel tempo
@@ -866,7 +891,7 @@ function vistaAndamentoPista() {
       <option value="">— scegli —</option>${DEMO.atleti.map(a => `<option value="${a.id}" ${andaPistaState.atletaRif === a.id ? "selected" : ""}>${a.nome}</option>`).join("")}</select>
   </div>
   ${!atl ? `<div class="card"><p class="et">Scegli un atleta.</p></div>`
-    : _andaSegToggle(atl) + (andaPistaState.fk ? _andaFkCorpo(atl) : andaPistaState.seg ? _andaSegCorpo(atl) : _andaPistaSelettori(atl, dist, met, false) + _andaPistaCorpo(atl, dist, met))}`;
+    : _andaSegToggle(atl) + (andaPistaState.fc ? _andaFcCorpo(atl) : andaPistaState.fk ? _andaFkCorpo(atl) : andaPistaState.seg ? _andaSegCorpo(atl) : _andaPistaSelettori(atl, dist, met, false) + _andaPistaCorpo(atl, dist, met))}`;
 }
 // vista per l'ATLETA: il suo andamento (nessun selettore atleta, solo distanze con i suoi dati)
 function vistaAndamentoAtleta() {
@@ -882,9 +907,9 @@ function vistaAndamentoAtleta() {
   return `
   <div class="card"><h3>📈 Il mio andamento</h3>
     <p class="et" style="margin-top:2px">Come cambiano i tuoi tempi in pista, seduta per seduta. Scegli la distanza e cosa vedere nel grafico.</p></div>
-  ${(!disp.length && !(DEMO.segLog || []).some(l => l.atletaId === atl.id) && !(DEMO.fkLog || []).some(l => l.atletaId === atl.id))
+  ${(!disp.length && !(DEMO.segLog || []).some(l => l.atletaId === atl.id) && !(DEMO.fkLog || []).some(l => l.atletaId === atl.id) && !_fcDateAtleta(atl.id).length)
     ? `<div class="card"><p class="et">Ancora nessun tempo registrato. Compaiono qui quando chiudi le sedute di pista segnando i tempi delle ripetute.</p></div>`
-    : _andaSegToggle(atl) + (andaPistaState.fk ? _andaFkCorpo(atl) : andaPistaState.seg ? _andaSegCorpo(atl) : _andaPistaSelettori(atl, dist, met, true) + _andaPistaCorpo(atl, dist, met))}`;
+    : _andaSegToggle(atl) + (andaPistaState.fc ? _andaFcCorpo(atl) : andaPistaState.fk ? _andaFkCorpo(atl) : andaPistaState.seg ? _andaSegCorpo(atl) : _andaPistaSelettori(atl, dist, met, true) + _andaPistaCorpo(atl, dist, met))}`;
 }
 
 // ANDAMENTO PALESTRA — per esercizio (Serie/Rep/Peso/Volume/RPE/VBT), si compila dalle sedute di palestra

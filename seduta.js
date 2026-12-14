@@ -668,7 +668,9 @@ function bloccoChiusura(s) {
       <label class="lab" style="display:block;margin-top:10px">Com'era il percorso?</label>
       <textarea rows="2" style="margin-top:6px" placeholder="Es. sterrato tecnico, salita lunga al km 3, un po' di fango..." onchange="segnaTestoSeduta('${s.id}','notaPercorso',this.value)">${esc(s.notaPercorso)}</textarea>
     </div>` : "";
-  return `<div class="card">
+  // FC dall'orologio: DENTRO l'allenamento, prima della chiusura (grafico + ripetute riconosciute)
+  const fcOrologio = typeof _fcSedutaBlocco === "function" ? _fcSedutaBlocco(s) : "";
+  return `${fcOrologio}<div class="card">
     <p class="et">A fine allenamento</p>
     <div class="griglia2">
       <div><label class="lab">Durata (min)</label>
@@ -785,7 +787,7 @@ function vistaSeduta() {
     ${_adattaBtnSeduta(s)}
     ${_extraBtnSeduta()}
     ${corpo}
-    ${typeof _fcSedutaBlocco === "function" ? _fcSedutaBlocco(s) : ""}`;
+    `;
 }
 // pulsante "Adatta la seduta" — SOLO per l'atleta PRO, sul proprio allenamento non ancora chiuso:
 // apre l'editor del programma su questo giorno/settimana (può cambiare/aggiungere/togliere esercizi o ripetute).
