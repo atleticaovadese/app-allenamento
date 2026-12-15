@@ -27,8 +27,9 @@ let velState = { evento: 0, atletaRif: "", pb: "" };
 function pbAtletaBase(atletaId, base) {
   const a = DEMO.atleti.find(x => x.id === atletaId);
   if (!a || !a.scheda) return null;
-  const row = (a.scheda.pb || []).find(p => p[0] === base);
-  return row && row[1] != null ? Number(row[1]) : null;
+  const rows = (a.scheda.pb || []).filter(p => p[0] === base && p[1] != null && p[1] !== "" && Number(p[1]) > 0);
+  const scelte = (typeof pbPreferGara === "function") ? pbPreferGara(rows) : rows;   // PB di gara prima
+  return scelte.length ? Math.min(...scelte.map(p => Number(p[1]))) : null;
 }
 function setVelAtleta(id) {
   velState.atletaRif = id;
@@ -576,7 +577,7 @@ function vistaDropJump() {
 function andaVoci(a, cat) {
   const s = (a && a.scheda) || {};
   if (cat === "massimali") return (s.massimali || []).map(m => ({ nome: m[0], val: Number(m[1]), label: m[2], iso: m[5] || "" }));
-  if (cat === "pb") return (s.pb || []).map(p => ({ nome: p[0], val: Number(p[1]), label: p[2], iso: p[6] || "" }));
+  if (cat === "pb") return (s.pb || []).map(p => ({ nome: p[0], val: Number(p[1]), label: p[2], iso: p[6] || "", orig: (typeof pbOrig === "function") ? pbOrig(p) : (p[7] || "gara") }));
   if (cat === "vbt") return (DEMO.vbtLog || []).filter(l => l.atletaId === a.id).map(l => ({ nome: l.esercizio, val: Number(l.vbtEseguita), label: (typeof fmtDataAnno === "function" ? fmtDataAnno(l.data) : l.data), iso: l.data || "", unita: "m/s" }));
   return (s.salti || []).map(t => ({ nome: t[0], val: Number(t[1]), label: t[3], iso: t[5] || "", unita: t[2] }));
 }
@@ -1594,7 +1595,7 @@ function vistaSprintTest() {
     ${atl ? `<button class="btn" style="margin-top:14px" onclick="salvaSprintTest()">Salva il tempo</button>` : `<p class="et" style="margin-top:10px">Scegli un atleta per salvare.</p>`}
   </div>
   ${atl ? `<div class="card"><p class="et" style="margin-bottom:6px">Storico ${sprTState.dist} · ${atl.nome}</p>
-    ${storia.length ? `<table class="ptab" style="min-width:0"><thead><tr><th>Data</th><th>Tempo (s)</th></tr></thead><tbody>${storia.map(p => `<tr><td>${p[2] || "—"}</td><td class="pauto">${p[1]}</td></tr>`).join("")}</tbody></table>` : `<p class="et">Ancora nessun tempo per ${sprTState.dist}.</p>`}</div>` : ""}`;
+    ${storia.length ? `<table class="ptab" style="min-width:0"><thead><tr><th>Data</th><th>Tempo (s)</th><th>Dove</th></tr></thead><tbody>${storia.map(p => `<tr><td>${p[2] || "—"}</td><td class="pauto">${p[1]}</td><td>${typeof pbBadge === "function" ? pbBadge(pbOrig(p), true) : ""}</td></tr>`).join("")}</tbody></table>` : `<p class="et">Ancora nessun tempo per ${sprTState.dist}.</p>`}</div>` : ""}`;
 }
 
 // salvataggio Profilo F-V salti (headline Pmax/kg) e Traino (V0) → scheda/progressione
@@ -1712,7 +1713,8 @@ function _lanciatoBanda(sesso, v) {
 }
 // miglior PB (tempo) per una gara dallo storico PB dell'atleta
 function _lanciatoPB(a, nome) {
-  const p = ((a.scheda && a.scheda.pb) || []).filter(x => x[0] === nome).map(x => _lnum(x[1])).filter(x => x != null && x > 0);
+  const rows = ((a.scheda && a.scheda.pb) || []).filter(x => x[0] === nome && _lnum(x[1]) != null && _lnum(x[1]) > 0);
+  const p = ((typeof pbPreferGara === "function") ? pbPreferGara(rows) : rows).map(x => _lnum(x[1]));
   return p.length ? Math.min.apply(null, p) : null;
 }
 // "riserva di velocità": quanto della velocità massima l'atleta esprime in gara (100 m, o 60 m)

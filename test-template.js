@@ -138,7 +138,8 @@ function progressioneAtleta(atl) {
   }
 
   const out =
-    area("🏃 Velocità — tempi (gara e allenamento)", pb, "Tempi delle prove: più basso = meglio. Qui trovi anche la tua gara di interesse.", { tempi: true, unita: "s" }) +
+    area("🏆 PB in gara", pb.filter(v => v.orig !== "allenamento"), "Tempi e misure ufficiali delle gare: più basso = meglio per le corse.", { tempi: true, unita: "s" }) +
+    area("🏋 Tempi in allenamento", pb.filter(v => v.orig === "allenamento"), "Migliori tempi delle sedute e dei test sprint (spesso a mano): da confrontare con la gara.", { tempi: true, unita: "s" }) +
     area("⚡ Velocità massima — lanciato", velTest, "Velocità del lanciato (m/s): più alto = meglio.", { unita: "m/s" }) +
     area("🏋 Forza — massimali", mx, "1RM reali o stimati (VBT).", { unita: "kg" }) +
     area("🦘 Salti / reattività", saltiPuri, "CMJ, SJ, drop jump, RSI, broad jump…");

@@ -310,8 +310,10 @@ async function salvaNuovoAtleta() {
 function _pbSpecDisplay(a) {
   const disc = a.disciplina, spec = (a.specialita || "").trim(), rows = (a.scheda && a.scheda.pb) || [];
   if (!rows.length || !spec) return "";
+  const stessa = rows.filter(r => { if (!r) return false; const ev = String(r[0] || ""); return ev === spec || ev.indexOf(spec) === 0; });
+  const scelte = (typeof pbPreferGara === "function") ? pbPreferGara(stessa) : stessa;   // gara prima, allenamento solo se manca
   let best = null;
-  rows.forEach(r => {
+  scelte.forEach(r => {
     if (!r) return;
     const ev = String(r[0] || "");
     if (ev !== spec && ev.indexOf(spec) !== 0) return;         // stessa specialità (o attrezzo che inizia con essa)
@@ -323,7 +325,8 @@ function _pbSpecDisplay(a) {
   if (!best) return "";
   const evB = String(best.r[0] || "");
   const fmt = (typeof fmtMisura === "function") ? fmtMisura(disc, best.r[1], evB) : best.r[1];
-  return "PB " + fmt + ((typeof pbEDistanza === "function" && pbEDistanza(disc, evB)) ? " m" : "");
+  const all = (typeof pbOrig === "function") && pbOrig(best.r) === "allenamento";
+  return (all ? "PB all. " : "PB ") + fmt + ((typeof pbEDistanza === "function" && pbEDistanza(disc, evB)) ? " m" : "");
 }
 // metrica che "riguarda l'atleta" secondo la disciplina (report squadra adattivo)
 function _metricaGruppo(a) {

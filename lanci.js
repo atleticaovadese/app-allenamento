@@ -759,8 +759,9 @@ function pbLanciInfo(a) {
   const none = { pb: null, kg: null, evento: null };
   if (!a || !a.scheda) return none;
   const spec = (a.specialita || "").trim().toLowerCase();
-  const rows = (a.scheda.pb || []).filter(r => r[0] != null && r[1] != null && r[1] !== "" &&
+  const rows0 = (a.scheda.pb || []).filter(r => r[0] != null && r[1] != null && r[1] !== "" &&
     (spec ? String(r[0]).trim().toLowerCase().startsWith(spec) : true));
+  const rows = (typeof pbPreferGara === "function") ? pbPreferGara(rows0) : rows0;   // misure di gara prima
   if (!rows.length) return none;
   // attrezzo di gara = quello del PB più recente (data ISO r[6], altrimenti anno r[2])
   const dt = r => String(r[6] || r[2] || "");
@@ -799,8 +800,9 @@ function setPaAttrezzo(v) { const a = _lanciAtletaRif(); if (!a) return; const t
 function obiettivoLanciScheda(a) {
   if (!a || !a.scheda) return null;
   const spec = (a.specialita || "").trim().toLowerCase();
-  const rows = (a.scheda.pb || []).filter(r => r[0] != null && r[1] != null && r[1] !== "" &&
+  const rows0 = (a.scheda.pb || []).filter(r => r[0] != null && r[1] != null && r[1] !== "" &&
     (spec ? String(r[0]).trim().toLowerCase().startsWith(spec) : true));
+  const rows = (typeof pbPreferGara === "function") ? pbPreferGara(rows0) : rows0;
   if (!rows.length) return null;
   const dt = r => String(r[6] || r[2] || "");
   const recent = rows.slice().sort((x, y) => dt(y).localeCompare(dt(x)))[0];

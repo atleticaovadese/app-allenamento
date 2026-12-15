@@ -1,5 +1,22 @@
 // Schermate di dettaglio dell'atleta: I miei dati, Presenze, Calendario.
 
+// ---------- PB: GARA (cronometraggio ufficiale) vs ALLENAMENTO (sedute, test, tempi a mano) ----------
+// r[7] = origine. Le righe vecchie senza origine valgono come gara (erano tutte inserite a mano dai risultati).
+function pbOrig(r) { return (r && r[7]) === "allenamento" ? "allenamento" : "gara"; }
+// etichetta uguale in tutta l'app: blu = gara, grigia = allenamento
+function pbBadge(orig, corto) {
+  const g = orig !== "allenamento";
+  return `<span class="pill ${g ? "p-blu" : "p-grigio"}" style="font-size:10.5px;padding:1px 7px;font-weight:600;vertical-align:1px">${g ? "Gara" : (corto ? "All." : "Allenamento")}</span>`;
+}
+// tra le righe PB di un evento: se ce ne sono di GARA usa solo quelle, altrimenti quelle d'allenamento
+function pbPreferGara(rows) { const g = (rows || []).filter(r => pbOrig(r) === "gara"); return g.length ? g : (rows || []); }
+// scelta "dove è stato fatto" nel foglio PB
+function _setOrigPB(btn, v) {
+  const box = document.getElementById("fOrig"); if (!box) return;
+  box.dataset.v = v;
+  box.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === btn));
+}
+
 // ---------- Scheda atleta (copia del foglio "Atleta": la vedono atleta E allenatore) ----------
 function schedaAtleta(a, mod) {
   const s = a.scheda || {}, an = s.anagrafica || {};
@@ -16,11 +33,11 @@ function schedaAtleta(a, mod) {
   // ✎ modifica una voce già inserita (correzione di valore/data): riapre il foglio precompilato
   const edi = (tipo, id) => canEdit(tipo)
     ? `<button class="chiudi" style="font-size:14px;color:var(--blu)" onclick="apriAggiungi('${tipo}','${a.id}','${id}')" aria-label="Modifica">✎</button>` : "";
-  const agg = (tipo, label) => canEdit(tipo)
-    ? `<button class="btn btn-2" style="margin-top:10px" onclick="apriAggiungi('${tipo}','${a.id}')">＋ ${label}</button>` : "";
+  const agg = (tipo, label, orig) => canEdit(tipo)
+    ? `<button class="btn btn-2" style="margin-top:10px" onclick="apriAggiungi('${tipo}','${a.id}','','${orig || ""}')">＋ ${label}</button>` : "";
 
   const disc = a.disciplina;
-  const pbRow = (r, i) => {
+  const pbRow = (r, i, nota) => {
     const [d, t, data, stag, ob, id, dataFull, origine, vento] = r;
     const suff = pbSuff(disc, d);   // unità in base all'EVENTO (m per salti/lanci, s per corse) — serve per le prove multiple
     const ventoTxt = (vento != null && vento !== "") ? " · vento " + (Number(vento) > 0 ? "+" : "") + Number(vento).toFixed(1) : "";
@@ -29,11 +46,12 @@ function schedaAtleta(a, mod) {
         <div style="font-weight:500">${d}</div>
         <div class="et" style="margin-top:1px">${data ? "fatto il " + data : "—"}${ventoTxt}${(stag != null && stag !== "") ? " · miglior stagione " + fmtMisura(disc, stag, d) + suff : ""}</div>
         ${(ob != null && ob !== "") ? `<div style="font-size:12px;color:var(--blu);margin-top:2px">obiettivo ${fmtMisura(disc, ob, d) + suff}</div>` : ""}
+        ${nota || ""}
       </div>
       <div style="display:flex;align-items:center;gap:10px"><b style="font-size:17px">${fmtMisura(disc, t, d)}${pbEDistanza(disc, d) ? " m" : ""}</b>${edi("pb", id)}${del("pb", "pb", id, i)}</div></div>`;
   };
-  const gruppoPb = (origine) => {
-    const filt = (s.pb || []).map((r, i) => [r, i]).filter(x => (x[0][7] || "gara") === origine);
+  const bestDi = (origine) => {
+    const filt = (s.pb || []).map((r, i) => [r, i]).filter(x => pbOrig(x[0]) === origine);
     const best = {};
     filt.forEach(x => {
       const d = x[0][0], t = parseMisura(disc, x[0][1], d);
@@ -43,9 +61,16 @@ function schedaAtleta(a, mod) {
       const meglio = pbPiuAltoMeglio(disc, d) ? t > bt : t < bt;   // salti/lanci: più lungo; corse: meno
       if (meglio) best[d] = x;
     });
-    return Object.values(best).map(x => pbRow(x[0], x[1])).join("");
+    return best;
   };
-  const pbGara = gruppoPb("gara"), pbAllen = gruppoPb("allenamento");
+  const bestGara = bestDi("gara"), bestAllen = bestDi("allenamento");
+  const pbGara = Object.values(bestGara).map(x => pbRow(x[0], x[1])).join("");
+  // allenamento: accanto, il PB di GARA sulla stessa prova (se c'è) — così si vede subito la differenza
+  const pbAllen = Object.values(bestAllen).map(x => {
+    const d = x[0][0], g = bestGara[d];
+    const nota = g ? `<div class="et" style="margin-top:2px">in gara ${fmtMisura(disc, g[0][1], d)}${pbEDistanza(disc, d) ? " m" : ""}</div>` : "";
+    return pbRow(x[0], x[1], nota);
+  }).join("");
   const mx = (s.massimali || []).map((r, i) => {
     const [n, kg, data, note, id] = r;
     return `<div class="riga">
@@ -74,15 +99,18 @@ function schedaAtleta(a, mod) {
       `<div class="num"><div class="k">${k}</div><div class="v" style="font-size:15px">${v || "—"}</div></div>`).join("")}</div>
   </div>
 
-  <div class="card">
-    <p class="et" style="margin-bottom:6px">🏆 Migliori prestazioni in gara (PB)</p>
+  <div class="card" style="border-left:3px solid var(--blu)">
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:2px"><h3 style="margin:0">🏆 PB in gara</h3>${pbBadge("gara")}</div>
+    <p class="et" style="margin:0 0 6px">Tempi e misure ufficiali delle gare. Sono questi a calcolare i tempi da fare in allenamento.</p>
     ${pbGara || `<p class="et">Nessun PB in gara. Registra un risultato dalla pagina Gare.</p>`}
-    ${agg("pb", "Aggiungi PB gara")}
+    ${agg("pb", "Aggiungi PB in gara", "gara")}
   </div>
 
-  <div class="card">
-    <p class="et" style="margin-bottom:6px">🏋 Migliori prestazioni in allenamento (PB)</p>
+  <div class="card" style="border-left:3px solid var(--line2)">
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:2px"><h3 style="margin:0">🏋 PB in allenamento</h3>${pbBadge("allenamento")}</div>
+    <p class="et" style="margin:0 0 6px">Migliori tempi delle sedute e dei test (spesso presi a mano). Si aggiornano da soli quando l'atleta chiude una seduta.</p>
     ${pbAllen || `<p class="et">Nessun PB in allenamento. Si riempie dai test sprint e dalle sedute di pista.</p>`}
+    ${agg("pb", "Aggiungi PB in allenamento", "allenamento")}
   </div>
 
   <div class="card">
@@ -334,7 +362,7 @@ function _schedaRowVoce(atletaId, tipo, id) {
   return (a.scheda[key] || []).find(r => String(r[idIdx]) === String(id)) || null;
 }
 // Foglio per aggiungere o MODIFICARE (editId) una voce della scheda (solo allenatore).
-function apriAggiungi(tipo, atletaId, editId) {
+function apriAggiungi(tipo, atletaId, editId, origPB) {
   let campi, tit;
   const mod = editId ? " (modifica)" : "";
   if (tipo === "pb") {
@@ -344,7 +372,14 @@ function apriAggiungi(tipo, atletaId, editId) {
     const L = labelPB(disc);
     const isTempo = (disc === "mezzofondo" || disc === "fondo");
     const M0 = misuraHTMLPB(disc, primoEvento(disc));   // campi iniziali (si aggiornano al cambio evento)
-    campi = `<label class="lab">${L.ev}</label>${tendina("f1", eventiPB(disc), ";aggiornaMisuraPB('" + disc + "')")}
+    const old = editId ? _schedaRowVoce(atletaId, "pb", editId) : null;
+    const o0 = old ? pbOrig(old) : (origPB === "allenamento" ? "allenamento" : "gara");
+    campi = `<label class="lab">Dove è stato fatto</label>
+      <div class="segm" id="fOrig" data-v="${o0}" style="margin:6px 0 12px">
+        <button type="button" class="${o0 === "gara" ? "on" : ""}" onclick="_setOrigPB(this,'gara')">🏆 In gara</button>
+        <button type="button" class="${o0 === "allenamento" ? "on" : ""}" onclick="_setOrigPB(this,'allenamento')">🏋 In allenamento</button>
+      </div>
+      <label class="lab">${L.ev}</label>${tendina("f1", eventiPB(disc), ";aggiornaMisuraPB('" + disc + "')")}
       <label class="lab" id="misuraLab" style="display:block;margin-top:12px">${M0.lab}</label>
       <div id="misuraBox">${M0.html}</div>
       <label class="lab" style="display:block;margin-top:12px">Data</label><input id="f3" type="date" style="margin-top:6px">
@@ -436,8 +471,10 @@ async function salvaVoce(tipo, atletaId, editId) {
       tempoNum = sec + cc / 100;
       vento = parseVento();
     }
-    const dPB = { distanza: n1, tempo: tempoNum, vento, data: v("f3") || null, stagione: parseMisura(disc, v("f4"), n1), obiettivo: parseMisura(disc, v("f5"), n1), origine: "gara" };
-    if (editId) { const old = _schedaRowVoce(atletaId, "pb", editId); if (old && old[7]) dPB.origine = old[7]; ok = await aggiornaPB(atletaId, editId, dPB); }
+    const boxO = document.getElementById("fOrig");
+    const origine = (boxO && boxO.dataset.v === "allenamento") ? "allenamento" : "gara";
+    const dPB = { distanza: n1, tempo: tempoNum, vento, data: v("f3") || null, stagione: parseMisura(disc, v("f4"), n1), obiettivo: parseMisura(disc, v("f5"), n1), origine };
+    if (editId) ok = await aggiornaPB(atletaId, editId, dPB);   // si può anche spostare da allenamento a gara (e viceversa)
     else ok = await creaPB(atletaId, dPB);
   } else if (tipo === "massimale") {
     if (!n1 || !v("f2")) { alert("Esercizio e kg sono obbligatori."); return; }
@@ -482,10 +519,15 @@ function riepiloVelHTML(a) {
     ${anagLine ? `<p class="et" style="margin-top:6px">${anagLine}</p>` : ""}</div>`;
 
   // 1) PB
-  const pbBest = bestMap(s.pb, 0, r => parseMisura(disc, r[1], r[0]), (k) => (typeof pbPiuAltoMeglio === "function") ? pbPiuAltoMeglio(disc, k) : false);
-  const pbKeys = Object.keys(pbBest).sort((x, y) => (typeof rankDist === "function" ? rankDist(x) - rankDist(y) : 0));
-  const cardPB = `<div class="card"><p class="et" style="margin-bottom:6px">🏆 PB di gara</p>
-    ${pbKeys.length ? pbKeys.map(k => { const b = pbBest[k], vento = b.r[8]; return row(k, fmtMisura(disc, b.r[1], k) + (pbEDistanza(disc, k) ? " m" : ""), (vento != null && vento !== "") ? "vento " + (Number(vento) > 0 ? "+" : "") + Number(vento).toFixed(1) : ""); }).join("") : `<p class="et">Nessun PB inserito.</p>`}</div>`;
+  const higherPB = (k) => (typeof pbPiuAltoMeglio === "function") ? pbPiuAltoMeglio(disc, k) : false;
+  const cardPBdi = (orig, tit, vuoto) => {
+    const best = bestMap((s.pb || []).filter(r => pbOrig(r) === orig), 0, r => parseMisura(disc, r[1], r[0]), higherPB);
+    const keys = Object.keys(best).sort((x, y) => (typeof rankDist === "function" ? rankDist(x) - rankDist(y) : 0));
+    if (!keys.length && !vuoto) return "";
+    return `<div class="card"><div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><p class="et" style="margin:0">${tit}</p>${pbBadge(orig)}</div>
+    ${keys.length ? keys.map(k => { const b = best[k], vento = b.r[8]; return row(k, fmtMisura(disc, b.r[1], k) + (pbEDistanza(disc, k) ? " m" : ""), (vento != null && vento !== "") ? "vento " + (Number(vento) > 0 ? "+" : "") + Number(vento).toFixed(1) : ""); }).join("") : `<p class="et">${vuoto}</p>`}</div>`;
+  };
+  const cardPB = cardPBdi("gara", "🏆 PB in gara", "Nessun PB in gara inserito.") + cardPBdi("allenamento", "🏋 PB in allenamento", "");
 
   // 2) Forza
   const mxBest = bestMap(s.massimali, 0, r => Number(r[1]), true);

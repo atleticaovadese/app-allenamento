@@ -348,10 +348,21 @@ function _rObiettivi(a) {
   const disc = a.disciplina, pb = (a.scheda && a.scheda.pb) || [];
   const higher = ev => disc === "lanci" || _rEvSalto(ev);
   const byEv = {};
-  pb.forEach(p => { const ev = p[0], hi = higher(ev), v = parseMisura(hi ? "lanci" : disc, p[1]); if (v == null || isNaN(v)) return; const ob = (p[4] != null && p[4] !== "") ? parseMisura(hi ? "lanci" : disc, p[4]) : null; if (!byEv[ev]) byEv[ev] = { best: v, ob }; else { byEv[ev].best = hi ? Math.max(byEv[ev].best, v) : Math.min(byEv[ev].best, v); if (ob != null) byEv[ev].ob = ob; } });
-  const evs = Object.keys(byEv).filter(ev => byEv[ev].ob != null);
+  // l'"attuale" si confronta col PB di GARA; quello d'allenamento solo se in gara non c'è niente su quella prova
+  const evGara = {};
+  pb.forEach(p => { if ((p[7] || "gara") === "gara") evGara[p[0]] = true; });
+  pb.forEach(p => {
+    const ev = p[0], hi = higher(ev), v = parseMisura(hi ? "lanci" : disc, p[1]);
+    if (v == null || isNaN(v)) return;
+    const ob = (p[4] != null && p[4] !== "") ? parseMisura(hi ? "lanci" : disc, p[4]) : null;
+    const o = byEv[ev] = byEv[ev] || { best: null, ob: null, all: !evGara[ev] };
+    if (ob != null) o.ob = ob;                                   // l'obiettivo vale da qualunque riga
+    if (evGara[ev] && (p[7] || "gara") !== "gara") return;      // c'è la gara: l'allenamento non è "l'attuale"
+    o.best = o.best == null ? v : (hi ? Math.max(o.best, v) : Math.min(o.best, v));
+  });
+  const evs = Object.keys(byEv).filter(ev => byEv[ev].ob != null && byEv[ev].best != null);
   if (!evs.length) return "";
-  const rows = evs.map(ev => { const o = byEv[ev], hi = higher(ev); const gap = hi ? o.ob - o.best : o.best - o.ob; const stato = gap <= 0 ? `<b class="g">✓ raggiunto</b>` : `manca <b>${_rFmtMis(disc, Math.abs(gap), ev)}</b>`; return `<tr><td>${ev}</td><td><b>${_rFmtMis(disc, o.best, ev)}</b></td><td>${_rFmtMis(disc, o.ob, ev)}</td><td>${stato}</td></tr>`; }).join("");
+  const rows = evs.map(ev => { const o = byEv[ev], hi = higher(ev); const gap = hi ? o.ob - o.best : o.best - o.ob; const stato = gap <= 0 ? `<b class="g">✓ raggiunto</b>` : `manca <b>${_rFmtMis(disc, Math.abs(gap), ev)}</b>`; return `<tr><td>${ev}</td><td><b>${_rFmtMis(disc, o.best, ev)}</b>${o.all ? " <span class=\"sub\">(allenamento)</span>" : ""}</td><td>${_rFmtMis(disc, o.ob, ev)}</td><td>${stato}</td></tr>`; }).join("");
   return `<h2>Obiettivo vs realtà</h2><table><tr><th>Prova</th><th>Attuale</th><th>Obiettivo</th><th>Stato</th></tr>${rows}</table>`;
 }
 // (3) prevenzione: ultima sessione asimmetrie
@@ -368,14 +379,16 @@ function _rProgressionePB(a) {
   const disc = a.disciplina, pb = (a.scheda && a.scheda.pb) || [];
   const higher = ev => disc === "lanci" || _rEvSalto(ev);
   const byEv = {};
-  pb.forEach(p => { const ev = p[0], v = parseMisura(higher(ev) ? "lanci" : disc, p[1]); if (v == null || isNaN(v)) return; (byEv[ev] = byEv[ev] || []).push({ v, d: p[6] || p[2] || "" }); });
-  const rows = Object.keys(byEv).map(ev => {
-    const serie = byEv[ev].slice().sort((x, y) => x.d < y.d ? -1 : 1);
+  // gara e allenamento NON si mescolano nella stessa riga (un tempo a mano non è una gara)
+  pb.forEach(p => { const ev0 = p[0], v = parseMisura(higher(ev0) ? "lanci" : disc, p[1]); if (v == null || isNaN(v)) return; const k = ev0 + ((p[7] || "gara") === "allenamento" ? " (allenamento)" : " (gara)"); (byEv[k] = byEv[k] || { ev: ev0, s: [] }).s.push({ v, d: p[6] || "" }); });   // p[6] = data ISO (p[2] è un'etichetta "12 gen")
+  const rows = Object.keys(byEv).map(k => {
+    const ev = byEv[k].ev, lab = k;
+    const serie = byEv[k].s.slice().sort((x, y) => x.d < y.d ? -1 : 1);
     if (serie.length < 2) return "";
     const first = serie[0], last = serie[serie.length - 1], hi = higher(ev);
     const better = hi ? last.v > first.v : last.v < first.v, delta = Math.abs(last.v - first.v);
     const cls = last.v === first.v ? "" : better ? "g" : "r";
-    return `<tr><td>${ev}</td><td>${_rSpark(serie.map(p => hi ? p.v : -p.v))}</td><td>${serie.map(p => `${_rDataL(p.d) || "—"}: <b>${_rFmtMis(disc, p.v, ev)}</b>`).join(" · ")}</td><td><b class="${cls}">${last.v === first.v ? "=" : better ? "↑" : "↓"} ${_rFmtMis(disc, delta, ev)}</b></td></tr>`;
+    return `<tr><td>${lab}</td><td>${_rSpark(serie.map(p => hi ? p.v : -p.v))}</td><td>${serie.map(p => `${_rDataL(p.d) || "—"}: <b>${_rFmtMis(disc, p.v, ev)}</b>`).join(" · ")}</td><td><b class="${cls}">${last.v === first.v ? "=" : better ? "↑" : "↓"} ${_rFmtMis(disc, delta, ev)}</b></td></tr>`;
   }).join("");
   return rows ? `<h2>Progressione PB</h2><table><tr><th>Prova</th><th>Andamento</th><th>Storia</th><th>Δ</th></tr>${rows}</table>` : "";
 }

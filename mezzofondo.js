@@ -46,8 +46,8 @@ function _mzMMSSc(sec) {
 // PB in secondi dell'atleta per una distanza-ancora esatta (il migliore)
 function _mzPbSec(atleta, dist) {
   if (!atleta || !atleta.scheda) return null;
-  const vals = (atleta.scheda.pb || []).filter(r => r && r[0] === dist && r[1] != null && r[1] !== "")
-    .map(r => _mzToSec(r[1])).filter(v => v != null && v > 0);
+  const rows = (atleta.scheda.pb || []).filter(r => r && r[0] === dist && r[1] != null && r[1] !== "" && _mzToSec(r[1]) > 0);
+  const vals = ((typeof pbPreferGara === "function") ? pbPreferGara(rows) : rows).map(r => _mzToSec(r[1]));
   return vals.length ? Math.min(...vals) : null;
 }
 // km di TUTTE le distanze di mezzofondo (per convertire un PB qualsiasi in un ritmo-ancora)
@@ -59,10 +59,13 @@ const MZ_KM_ALL = {
 // tutti i PB di mezzofondo dell'atleta (migliore per distanza) → [{dist, km, sec}]
 function _mzAllPb(atleta) {
   if (!atleta || !atleta.scheda) return [];
-  const best = {};
+  const best = {}, gara = {};
   (atleta.scheda.pb || []).forEach(r => {
     if (!r) return; const d = r[0], km = MZ_KM_ALL[d]; if (km == null) return;
     const sec = _mzToSec(r[1]); if (sec == null || sec <= 0) return;
+    const g = (r[7] || "gara") === "gara";
+    if (gara[d] && !g) return;                       // c'è già un PB di gara: quello d'allenamento non conta
+    if (g && !gara[d]) { gara[d] = true; best[d] = sec; return; }
     if (best[d] == null || sec < best[d]) best[d] = sec;
   });
   return Object.keys(best).map(d => ({ dist: d, km: MZ_KM_ALL[d], sec: best[d] }));

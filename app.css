@@ -256,6 +256,7 @@ textarea:focus{outline:2px solid var(--blu);outline-offset:-1px}
 .p-blu{background:var(--blu-bg);color:var(--blu)}
 .p-verde{background:var(--verde-bg);color:var(--verde)}
 .p-giallo{background:var(--giallo-bg);color:var(--giallo)}
+.p-grigio{background:var(--card2);color:var(--txt2);border:1px solid var(--line2)}
 .freccia{color:var(--txt3);font-size:18px}
 
 /* ---- librerie ---- */
