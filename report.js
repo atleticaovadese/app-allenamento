@@ -87,7 +87,7 @@ function _rProgrammaMesocicli(a, gOverride, soloMeso, inclusiAtleti) {
   const _incluso = x => !Array.isArray(inclusiAtleti) || inclusiAtleti.includes(x.id);
   const pista = (typeof pistaDi === "function") ? pistaDi(g) : (DEMO.pista || null);
   const pal = (typeof palDi === "function") ? palDi(g) : (DEMO.palestra || null);
-  const esc = t => String(t == null ? "" : t);
+  const esc = t => escH(t);   // testo scritto dal coach: SEMPRE escapato
   const rigaPista = r => {
     if (g === "lanci" && r.corsa) return `🏃 ${r.mezzo || r.contenuto || "corsa"}${r.n && r.dist ? " " + r.n + "×" + r.dist + "m" : ""}${r.rec ? " · rec " + r.rec : ""}`.trim();
     if (g === "lanci") return `${r.mezzo || r.contenuto || ""}${r.kg ? " " + r.kg + "kg" : ""}${r.n ? " ×" + r.n : ""}${r.tipo ? " (" + r.tipo + ")" : ""}${r.rec ? " · rec " + r.rec : ""}`.trim();
@@ -390,11 +390,20 @@ function _rPesoTrend(id) {
 function _rCaricoTrend(id) {
   const sv = ((DEMO.seduteSvolte || {})[id] || []).filter(s => s.data && _rInPeriodo(s.data));
   if (sv.length < 4) return "";
+  // settimane CONSECUTIVE (anche quelle senza allenamenti = carico 0): prima le settimane vuote venivano saltate
+  // e dopo 3 settimane di stop l'ACWR usciva ~1.0 "verde" invece del picco. Chiave = lunedì in data LOCALE
+  // (toISOString dava la domenica prima). Sedute senza RPE: non le invento (prima valevano 60′ × RPE 5).
+  const isoL = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  const lunDi = d => new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7));
   const byWeek = {};
-  sv.forEach(s => { const d = new Date(s.data + "T00:00:00"); if (isNaN(d)) return; const dow = (d.getDay() + 6) % 7; const mon = new Date(d.getTime()); mon.setDate(d.getDate() - dow); const key = mon.toISOString().slice(0, 10); const load = (Number(s.durata_min) || 60) * (Number(s.rpe) || 5); byWeek[key] = (byWeek[key] || 0) + load; });
-  const weeks = Object.keys(byWeek).sort();
+  sv.forEach(s => { const d = new Date(s.data + "T00:00:00"); if (isNaN(d)) return; const rpe = Number(s.rpe); if (!(rpe > 0)) return; const load = (Number(s.durata_min) || 60) * rpe; const key = isoL(lunDi(d)); byWeek[key] = (byWeek[key] || 0) + load; });
+  const chiavi = Object.keys(byWeek).sort();
+  if (!chiavi.length) return "";
+  const weeks = [];
+  for (let d = new Date(chiavi[0] + "T00:00:00"), fine = new Date(chiavi[chiavi.length - 1] + "T00:00:00"); d <= fine; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7)) { const k = isoL(d); weeks.push(k); if (byWeek[k] == null) byWeek[k] = 0; }
   if (weeks.length < 3) return "";
-  const rec = weeks.slice(-9).map(w => { const idx = weeks.indexOf(w); const cw = weeks.slice(Math.max(0, idx - 3), idx + 1).map(k => byWeek[k]); const chronic = cw.reduce((s, x) => s + x, 0) / cw.length; return { w, load: byWeek[w], acwr: chronic > 0 ? byWeek[w] / chronic : null }; });
+  // ACWR = settimana / media delle ultime 4 (compresa): solo con almeno 4 settimane di storia, altrimenti "—"
+  const rec = weeks.slice(-9).map(w => { const idx = weeks.indexOf(w); if (idx < 3) return { w, load: byWeek[w], acwr: null }; const cw = weeks.slice(idx - 3, idx + 1).map(k => byWeek[k]); const chronic = cw.reduce((s, x) => s + x, 0) / cw.length; return { w, load: byWeek[w], acwr: chronic > 0 ? byWeek[w] / chronic : null }; });
   const maxL = Math.max(...rec.map(r => r.load)) || 1;
   const W = 460, H = 120, pad = 18, base = H - 26, bw = Math.min(40, (W - pad * 2) / rec.length - 6);
   const acol = a => a == null ? "#8a94a3" : (a >= 0.8 && a <= 1.3) ? "#1a7a3a" : (a <= 1.5) ? "#a86800" : "#b02a37";
@@ -569,6 +578,7 @@ function _rWAPoints(a) {
   let esclusiImpl = 0;
   pb.forEach(p => {
     if (p[0] == null || p[1] == null || p[1] === "") return;
+    if ((p[7] || "gara") !== "gara") return;   // punti WA solo da GARE (i tempi d'allenamento/manuali li gonfiavano)
     const map = _waEventKey(p[0]); if (!map) return;
     const mark = parseMisura(a.disciplina, p[1]); if (mark == null || isNaN(mark)) return;
     if (map.kind === "lancio") { // attrezzo standard per il sesso?
@@ -690,7 +700,7 @@ function _reportBodyHTML(id) {
   if (storia.length) {
     const ult = storia[0];
     h += `<p class="sub">Ultimo diario (${_rDataL(ult.data)}): prontezza <b class="${_rClsPront(ult.prontezza)}">${ult.prontezza != null ? ult.prontezza : "—"}</b> · sonno ${ult.oreSonno != null ? ult.oreSonno + " h" : "—"} · qualità ${ult.sonno_qualita ?? "—"}/5 · serenità ${ult.stress ?? "—"}/5 · dolori ${ult.dolori ?? "—"}/5 · energia ${ult.energia ?? "—"}/5</p>`;
-    if (ult.note) h += `<p class="note">"${ult.note}"</p>`;
+    if (ult.note) h += `<p class="note">"${escH(ult.note)}"</p>`;
     const bars = storia.slice(0, 8).reverse().map(v => ({ v: v.prontezza != null ? Math.round(v.prontezza * 10) / 10 : 0, lab: (v.data || "").slice(8, 10) + "/" + (v.data || "").slice(5, 7) }));
     if (bars.length) h += `<p class="sub" style="margin-top:8px"><b>Prontezza — ultimi giorni</b></p>${_svgBars(bars)}`;
     // --- sonno: media + ultima notte + grafico ---
@@ -710,7 +720,7 @@ function _reportBodyHTML(id) {
     if (nCiclo) h += `<p class="sub" style="margin-top:8px">🩸 Ciclo mestruale registrato in <b>${nCiclo}</b> ${nCiclo === 1 ? "giorno" : "giorni"} nel periodo.</p>`;
   } else h += `<p class="muted">Nessun diario registrato.</p>`;
   const inf = (DEMO.infortuni || []).filter(i => (i.atleta === id) && i.stato !== "Risolto");
-  if (inf.length) h += `<p class="sub" style="margin-top:8px"><b class="r">Infortuni/fastidi in corso</b></p><table><tr><th>Zona</th><th>Tipo</th><th>Stato</th><th>Dal</th></tr>${inf.map(i => `<tr><td>${i.zona}${i.lato ? " " + i.lato : ""}</td><td>${i.tipo || ""}</td><td>${i.stato || "Attivo"}</td><td>${_rDataL(i.dataInizio || i.dal || "")}</td></tr>`).join("")}</table>`;
+  if (inf.length) h += `<p class="sub" style="margin-top:8px"><b class="r">Infortuni/fastidi in corso</b></p><table><tr><th>Zona</th><th>Tipo</th><th>Stato</th><th>Dal</th></tr>${inf.map(i => `<tr><td>${escH(i.zona)}${i.lato ? " " + escH(i.lato) : ""}</td><td>${escH(i.tipo || "")}</td><td>${escH(i.stato || "Attivo")}</td><td>${_rDataL(i.dataInizio || i.dal || "")}</td></tr>`).join("")}</table>`;
 
   // --- allenamenti svolti (le corse EXTRA hanno una sezione a parte, sotto) ---
   const tutteSvolte = ((DEMO.seduteSvolte || {})[id] || []).filter(s => s.tipo !== "extra" && _rInPeriodo(s.data));
@@ -750,7 +760,7 @@ function _reportBodyHTML(id) {
       const d = sv.dati || {};
       const passo = (d.passoSec && typeof _mzMMSS === "function") ? _mzMMSS(d.passoSec) + "/km" : "—";
       const disl = (d.dislivello != null && d.dislivello !== "") ? d.dislivello + " m" : "—";
-      return `<tr><td>${_rDataL(sv.data)}</td><td><b>${d.km != null ? d.km : "—"}</b></td><td>${passo}</td><td>${disl}</td><td>${sv.rpe != null ? sv.rpe : "—"}</td><td>${d.note || ""}</td></tr>`;
+      return `<tr><td>${_rDataL(sv.data)}</td><td><b>${d.km != null ? d.km : "—"}</b></td><td>${passo}</td><td>${disl}</td><td>${sv.rpe != null ? sv.rpe : "—"}</td><td>${escH(d.note || "")}</td></tr>`;
     }).join("")}</table>`;
   }
 
@@ -781,19 +791,28 @@ function _rContenutoSvolta(sv) {
     if (e.salti) { const f = (e.misureSalti || []).filter(v => v != null); return `${e.contenuto ? e.contenuto + " — " : ""}${e.ripetute} salti${f.length ? " (best " + Math.max(...f).toFixed(2) + "m)" : ""}`; }
     if (e.misure) { const f = (e.misure || []).filter(v => v != null); return `${e.mezzo || "lanci"}${e.lanci ? " " + e.lanci + " lanci" : ""}${f.length ? " (best " + Math.max(...f).toFixed(2) + "m)" : ""}`; }
     if (e.min != null) return `${e.mezzo || "continuo"} ${e.min}′`;
-    const f = (e.tempi || []).filter(v => v != null); return `${e.contenuto ? e.contenuto + " — " : ""}${e.ripetute}×${e.distanza}m${f.length ? " (" + f.map(ft).join(", ") + ")" : ""}`;
+    if (e.seg || e.fk) return `${e.contenuto || (e.fk ? "fartlek" : "corsa a tratti")}`;   // prima: "undefined×undefinedm"
+    const f = (e.tempi || []).filter(v => v != null); return `${e.contenuto ? e.contenuto + " — " : ""}${_rRipDist(e)}${f.length ? " (" + f.map(ft).join(", ") + ")" : ""}`;
   }).join(" · ");
   return (d.esercizi || []).map(x => { const f = (x.vbt || []).filter(v => v != null); const vm = f.length ? (f.reduce((s, v) => s + v, 0) / f.length).toFixed(2) : null; return `${x.nome} ${x.serie || "?"}×${x.rep || "?"}${x.peso ? "@" + x.peso + "kg" : ""}${vm ? " VBT " + vm : ""}`; }).join(" · ");
 }
 function _rRigaSvolta(sv) {
   const cont = _rContenutoSvolta(sv);
-  return `<tr><td>${_rDataL(sv.data)}</td><td>${sv.tipo === "pista" ? "Pista" : "Palestra"}${sv.fastidi ? ' <span class="r">⚠</span>' : ""}</td><td>${sv.durata_min ? sv.durata_min + "′" : "—"}${sv.rpe ? " · RPE " + sv.rpe : ""}</td><td>${cont || "—"}</td></tr>`;
+  return `<tr><td>${_rDataL(sv.data)}</td><td>${sv.tipo === "pista" ? "Pista" : "Palestra"}${sv.fastidi ? ' <span class="r">⚠</span>' : ""}</td><td>${sv.durata_min ? sv.durata_min + "′" : "—"}${sv.rpe ? " · RPE " + sv.rpe : ""}</td><td>${cont ? escH(cont) : "—"}</td></tr>`;
 }
 function _rDescrElemento(e) {
   if (e.salti) return `${e.contenuto ? e.contenuto + " " : ""}${e.ripetute} salti`;
   if (e.misure) return `${e.mezzo || "lanci"}${e.lanci ? " " + e.lanci + " lanci" : ""}`;
   if (e.min != null) return `${e.mezzo || "continuo"} ${e.min}′`;
-  return `${e.ripetute}×${e.distanza} m`;
+  if (e.seg || e.fk) return e.contenuto || (e.fk ? "fartlek" : "corsa a tratti");
+  return _rRipDist(e);
+}
+// "6×60m" senza "undefined": scale (40-50-60) e righe senza ripetute/distanza gestite
+function _rRipDist(e) {
+  const d = (e.distanza != null && e.distanza !== "" && e.distanza !== 0) ? e.distanza : (Array.isArray(e.distanze) ? e.distanze.join("-") : "");
+  const n = (e.ripetute != null && e.ripetute !== "") ? e.ripetute : "";
+  if (!d) return n ? n + " rip." : "";
+  return (n && !/-/.test(String(d)) ? n + "×" : "") + d + " m";
 }
 function _rPrevDay(iso) { const d = new Date(iso + "T00:00:00"); d.setDate(d.getDate() - 1); return (typeof isoDiData === "function") ? isoDiData(d) : d.toISOString().slice(0, 10); }
 
@@ -892,7 +911,7 @@ function _reportMesoBodyHTML(id, k) {
     if (saltati.length) h += `<p class="sub"><b class="y">Allenamenti programmati ma non svolti</b> · ${saltati.length}</p>
       <table><tr><th>Data</th><th>Tipo</th><th>Giorno</th><th>Era previsto</th></tr>${saltati.map(s => `<tr><td>${_rDataL(s.data)}</td><td>${s.tipo === "pista" ? "Pista" : "Palestra"}</td><td>${s.giorno != null ? "g" + s.giorno : "—"}</td><td>${s.riep || "—"}</td></tr>`).join("")}</table>`;
     if (nonFatti.length) h += `<p class="sub" style="margin-top:8px"><b class="r">Esercizi/ripetute non completati</b> · ${nonFatti.length}</p>
-      <table><tr><th>Data</th><th>Tipo</th><th>Lavoro</th><th>Fatto</th><th>Nota atleta</th></tr>${nonFatti.map(n => `<tr><td>${_rDataL(n.data)}</td><td>${n.tipo}</td><td>${n.descr}</td><td>${n.fatto || "—"}</td><td>${n.nota || ""}</td></tr>`).join("")}</table>`;
+      <table><tr><th>Data</th><th>Tipo</th><th>Lavoro</th><th>Fatto</th><th>Nota atleta</th></tr>${nonFatti.map(n => `<tr><td>${_rDataL(n.data)}</td><td>${n.tipo}</td><td>${escH(n.descr)}</td><td>${n.fatto || "—"}</td><td>${escH(n.nota || "")}</td></tr>`).join("")}</table>`;
   } else if (svolteMeso.length) {
     h += `<h2>Non fatto / da recuperare</h2><p class="muted">Nessun allenamento saltato e nessun lavoro segnato come non completato. 👏</p>`;
   }

@@ -63,6 +63,13 @@ function selettoreProgGruppo() {
     <p class="et" style="margin-top:8px">Programma <b>madre</b> dei <b>${grpNome}</b>: va agli atleti col flag qui sotto.</p></div>${typeof _barraProgrammaMadre === "function" ? _barraProgrammaMadre(S.progGruppo || "vel") : ""}`;
 }
 const $ = (id) => document.getElementById(id);
+// ESCAPE HTML per QUALSIASI testo scritto da utenti (note, nomi, esercizi…) prima di metterlo in innerHTML:
+// senza, un atleta potrebbe inserire codice che gira nel browser del coach (XSS).
+function escH(v) { return String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
+// per i parametri stringa dentro onclick="f('...')": niente apici/virgolette che rompono l'attributo
+// link esterno (video ecc.) sicuro da mettere in href: solo http(s), altrimenti "#" (blocca "javascript:...")
+function urlSicuro(u) { const s = String(u == null ? "" : u).trim(); return /^https?:\/\//i.test(s) ? escH(s) : "#"; }
+function escJ(v) { return String(v == null ? "" : v).replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/"/g, "&quot;").replace(/</g, "\\x3c").replace(/\n/g, " "); }
 
 // ---------- menù: tutti i fogli, raggruppati ----------
 const MENU_ATLETA = [
@@ -157,11 +164,28 @@ async function aggiornaDati() {
   } catch (e) { /* offline o errore: si resta com'era */ }
   S._aggiornando = false; disegna();
 }
-function esci() {
-  if (typeof disconnetti === "function") disconnetti();
+async function esci() {
+  // 1) scrive le modifiche in sospeso (prima andavano perse se si usciva entro 1,5 s dall'ultima modifica)
+  if (typeof flushDatiDB === "function") { try { await flushDatiDB(); } catch (e) { } }
+  if (typeof disconnetti === "function") { try { await disconnetti(); } catch (e) { } }
   if (typeof fermaTimer === "function") fermaTimer();   // ferma il recupero galleggiante all'uscita
   S.utente = null; S.seduta = null; S.vista = "oggi"; S.menu = false; S.atletaSel = null; S.curiosando = null;
-  localStorage.removeItem("utente"); disegna();
+  // 2) niente dati di questo utente per chi entra dopo sullo stesso telefono/PC (programmi, diario, foto…):
+  //    tolgo la copia locale e ricarico la pagina così la memoria riparte pulita.
+  //    Le CODE offline (sedute/diari non ancora inviati) restano: si inviano quando questo utente rientra.
+  try { localStorage.removeItem("utente"); localStorage.removeItem(CHIAVE_SALVATAGGIO); localStorage.removeItem("metis_custom_soc"); } catch (e) { }
+  if (typeof location !== "undefined" && typeof haDB === "function" && typeof sb !== "undefined" && sb) { location.reload(); return; }
+  disegna();
+}
+// avviso breve in basso (sparisce da solo)
+function avvisoBreve(msg, ms) {
+  try {
+    let el = document.getElementById("avvisoBreve");
+    if (!el) { el = document.createElement("div"); el.id = "avvisoBreve"; document.body.appendChild(el); }
+    el.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);bottom:70px;z-index:7000;padding:10px 16px;border-radius:12px;background:var(--card2,#171c28);border:1px solid var(--line2,#2a3550);box-shadow:0 6px 22px rgba(0,0,0,.45);font-size:14px;color:var(--txt,#e6ebf5);max-width:92vw;text-align:center";
+    el.textContent = msg;
+    clearTimeout(el._t); el._t = setTimeout(() => { try { el.remove(); } catch (e) { } }, ms || 4500);
+  } catch (e) { }
 }
 function ripristina() {
   const id = localStorage.getItem("utente");
@@ -249,7 +273,7 @@ function aggiornaMenu() {
   $("ombra").classList.toggle("on", S.menu);
 }
 function apriGruppo(g) { S.gruppi[g] = !S.gruppi[g]; disegna(); }
-function vai(v) { S.vista = v; S.seduta = null; S.share = null; if (S.cronoLive) { S.cronoLive = null; if (typeof _clStopTick === "function") _clStopTick(); } S.stampaProg = null; S.stampaProgMeso = null; S.stampaProgAtleti = null; S.atletaSel = null; S.diarioAtleta = null; S.spostaGiorni = null; S.adatta = null; S.adattaGruppo = null; S.sedSvolte = null; S.report = null; S.libCat = null; S.libQuery = null; S.routineEdit = null; S.esercizioEdit = null; S.mostraScheda = false; S.nuovoAtleta = null; S.infortunio = null; S.risultatoGara = null; S.modificaDati = null; S.nuovoTest = false; S.calOff = 0; S.pianoGrafici = false; S.pistaMeso = 0; S.pistaGiorno = 0; S.palMeso = 0; S.palGiorno = 0; S.coachData = null; S.notifApri = null; S.modEdit = null; S.riepMeso = null; S._metisInviato = null; S.progSbloccato = false; S.menu = false; disegna(); window.scrollTo(0, 0); }
+function vai(v) { if (v !== "pista" && v !== "palestra") S.progAtleta = null; /* uscendo dall'editor si torna al MADRE (prima riapriva il personale dell'ultimo atleta) */ S.vista = v; S.seduta = null; S.share = null; if (S.cronoLive) { S.cronoLive = null; if (typeof _clStopTick === "function") _clStopTick(); } S.stampaProg = null; S.stampaProgMeso = null; S.stampaProgAtleti = null; S.atletaSel = null; S.diarioAtleta = null; S.spostaGiorni = null; S.adatta = null; S.adattaGruppo = null; S.sedSvolte = null; S.report = null; S.libCat = null; S.libQuery = null; S.routineEdit = null; S.esercizioEdit = null; S.mostraScheda = false; S.nuovoAtleta = null; S.infortunio = null; S.risultatoGara = null; S.modificaDati = null; S.nuovoTest = false; S.calOff = 0; S.pianoGrafici = false; S.pistaMeso = 0; S.pistaGiorno = 0; S.palMeso = 0; S.palGiorno = 0; S.coachData = null; S.notifApri = null; S.modEdit = null; S.riepMeso = null; S._metisInviato = null; S.progSbloccato = false; S.menu = false; disegna(); window.scrollTo(0, 0); }
 
 // atleta attualmente loggato (o il primo, in anteprima)
 function atletaCorrente() {
@@ -493,7 +517,7 @@ async function eliminaGaraUI(id) {
 }
 
 function apriRisultatoGara(atletaId) {
-  S.risultatoGara = { atletaId: atletaId || "", data: new Date().toISOString().slice(0, 10), gara: "", distanza: "", tempo: "", vento: "", posizione: "", note: "" };
+  S.risultatoGara = { atletaId: atletaId || "", data: oggiISO(), gara: "", distanza: "", tempo: "", vento: "", posizione: "", note: "" };
   disegna(); window.scrollTo(0, 0);
 }
 function chiudiRisultatoGara() { S.risultatoGara = null; S.vista = "gare"; disegna(); window.scrollTo(0, 0); }
@@ -544,14 +568,22 @@ async function salvaRisultatoGara() {
   if (!f.distanza || !(t > 0)) { alert("Distanza e tempo (valido) sono obbligatori."); return; }
   const btn = document.querySelector(".main .btn"); if (btn) { btn.textContent = "Salvataggio…"; btn.disabled = true; }
   DEMO.risultatiGara = DEMO.risultatiGara || [];
-  DEMO.risultatiGara.unshift({ id: "rg" + Date.now(), atletaId: f.atletaId, data: f.data, gara: (f.gara || "").trim(), distanza: f.distanza, tempo: Math.round(t * 100) / 100, vento: (f.vento || "").trim(), posizione: (f.posizione || "").trim(), note: (f.note || "").trim() });
+  const rg = { id: "rg" + Date.now(), atletaId: f.atletaId, data: f.data, gara: (f.gara || "").trim(), distanza: f.distanza, tempo: Math.round(t * 100) / 100, vento: (f.vento || "").trim(), posizione: (f.posizione || "").trim(), note: (f.note || "").trim() };
+  DEMO.risultatiGara.unshift(rg);
   if (typeof salvaCustom === "function") salvaCustom();
+  // l'atleta non scrive il bundle del coach: il risultato va salvato anche a parte, sennò resta solo sul suo telefono
+  if (S.utente && S.utente.ruolo === "atleta" && typeof salvaRisultatoGaraDB === "function") {
+    const okR = await salvaRisultatoGaraDB(rg);
+    if (okR === false) { DEMO.risultatiGara = DEMO.risultatiGara.filter(r => r.id !== rg.id); if (btn) { btn.textContent = "Salva il risultato"; btn.disabled = false; } return; }
+  }
   const ok = typeof creaPB === "function" ? await creaPB(f.atletaId, { distanza: f.distanza, tempo: Math.round(t * 100) / 100, data: f.data || null, stagione: null, obiettivo: null, origine: "gara" }) : true;
   if (ok !== false) { S.risultatoGara = null; S.vista = "gare"; disegna(); window.scrollTo(0, 0); }
   else if (btn) { btn.textContent = "Salva il risultato"; btn.disabled = false; }
 }
 function eliminaRisultatoGara(id) {
   if (!confirm("Eliminare questo risultato? (il PB già aggiornato resta)")) return;
+  const r = (DEMO.risultatiGara || []).find(x => x.id === id);
+  if (r && typeof eliminaRisultatoGaraDB === "function") eliminaRisultatoGaraDB(r);   // anche la copia salvata a parte (se c'è)
   DEMO.risultatiGara = (DEMO.risultatiGara || []).filter(r => r.id !== id);
   if (typeof salvaCustom === "function") salvaCustom();
   disegna();
@@ -861,6 +893,10 @@ let _verThrottle = 0, _verPending = null;
 function _appOccupato() {
   try {
     if (typeof S !== "undefined" && S.seduta) return true;                         // allenamento aperto
+    if (typeof S !== "undefined" && S.cronoLive) return true;                      // cronometro di gruppo in corso (il reload lo azzererebbe)
+    if (typeof S !== "undefined" && (S.risultatoGara || S.modificaDati || S.infortunio || S._metisBozza)) return true;   // modulo aperto non ancora salvato
+    if (typeof _adattaTimers !== "undefined" && Object.keys(_adattaTimers).some(k => _adattaTimers[k])) return true;     // adattamento in salvataggio
+    if (typeof _bundleSporco !== "undefined" && _bundleSporco) return true;        // modifiche del coach non ancora sul DB
     if (typeof document !== "undefined") {
       const ae = document.activeElement;
       if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT" || ae.isContentEditable)) return true;   // sta digitando
@@ -873,7 +909,8 @@ function _appOccupato() {
 // salva al volo tutto il salvabile, poi ricarica: così l'aggiornamento non butta via l'ultima modifica.
 async function _ricaricaInSicurezza(serverV) {
   try { sessionStorage.setItem("metis_reload_v", serverV); } catch (e) { }
-  if (typeof flushDatiDB === "function") { try { await flushDatiDB(); } catch (e) { } }   // scrive subito il bundle del coach
+  if (typeof flushDatiDB === "function") { try { await flushDatiDB(); } catch (e) { } }   // scrive subito il bundle del coach (solo se modificato)
+  if (typeof flushAdattaDB === "function") { try { await flushAdattaDB(); } catch (e) { } } // adattamenti atleta in attesa
   if (typeof _codaFlush === "function") { try { await _codaFlush(); } catch (e) { } }       // svuota la coda sedute
   if (typeof _codaDiarioFlush === "function") { try { await _codaDiarioFlush(); } catch (e) { } }
   location.reload();
@@ -906,8 +943,18 @@ function _applicaAggiornamentoSeInSospeso() {
 // controlla gli aggiornamenti anche quando si TORNA sull'app (senza chiuderla) e a intervalli regolari
 if (typeof document !== "undefined" && document.addEventListener) {
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) { if (typeof flushDatiDB === "function") { try { flushDatiDB(); } catch (e) { } } }   // va in background: salva subito l'ultima modifica (batte il debounce)
-    else { _applicaAggiornamentoSeInSospeso(); _controllaVersione(); }
+    // va in background: scrive SOLO le modifiche in sospeso (flushDatiDB non scrive nulla se non c'è niente di nuovo)
+    if (document.hidden) {
+      if (typeof flushDatiDB === "function") { try { flushDatiDB(); } catch (e) { } }
+      if (typeof flushAdattaDB === "function") { try { flushAdattaDB(); } catch (e) { } }
+    }
+    else {
+      _applicaAggiornamentoSeInSospeso(); _controllaVersione();
+      // torna sull'app: se il programma è stato cambiato altrove (PC, altro allenatore) lo riprendo aggiornato
+      if (typeof aggiornaBundleSeCambiato === "function" && S.utente && !_appOccupato()) {
+        aggiornaBundleSeCambiato().then(nuovo => { if (nuovo && !_appOccupato()) disegna(); }).catch(() => { });
+      }
+    }
   });
   window.addEventListener("pagehide", () => { if (typeof flushDatiDB === "function") { try { flushDatiDB(); } catch (e) { } } });   // app chiusa/ricaricata: ultimo tentativo di salvataggio
 }
@@ -936,6 +983,7 @@ function disegna() {
   if (!S.utente) { r.innerHTML = vistaLogin(); return; }
 
   const coach = S.utente.ruolo === "coach";
+  if (typeof _diarioAllinea === "function") _diarioAllinea();   // giorno cambiato / altro utente → diario di oggi a zero
   let menu = coach ? MENU_COACH : MENU_ATLETA;
   // atleta PRO: voce "Il mio programma" per auto-adattare il proprio programma
   if (!coach && typeof _puoAdattareSelf === "function" && _puoAdattareSelf()) {

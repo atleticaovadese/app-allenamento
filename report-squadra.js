@@ -62,6 +62,9 @@ function _riepAcwr(id, endISO) {
   if (sv.length < 3) return null;
   const end = new Date(endISO + "T00:00:00").getTime();
   const dISO = n => _riepISO(new Date(end - n * 86400000));
+  // serve storia di ~4 settimane: con un atleta appena arrivato il "cronico" /4 è finto basso → ACWR rosso fasullo
+  const primo = sv.reduce((m, s) => (!m || s.data < m) ? s.data : m, "");
+  if (!primo || primo > dISO(21)) return null;
   const loadTra = (da, a) => sv.filter(s => s.data >= da && s.data <= a).reduce((t, s) => t + _riepCarico(s), 0);
   const acuto = loadTra(dISO(6), endISO), cronico = loadTra(dISO(27), endISO) / 4;
   return cronico > 0 ? Math.round(acuto / cronico * 100) / 100 : null;
@@ -147,15 +150,23 @@ function _riepMetriche(s, g) {
   }
   if (g === "mezzo") {
     out.km = (typeof volumePistaMezzo === "function") ? Math.round(volumePistaMezzo(s) / 100) / 10 : null;
-    let best = null; (d.elementi || []).forEach(e => (e.tempi || []).forEach(v => { const x = Number(v); if (!isNaN(x) && x > 0 && (best == null || x < best)) best = x; }));
-    out.tempo = best; return out;
+    let best = null; const perDist = {};
+    (d.elementi || []).forEach(e => { if (e.seg || e.fk || Array.isArray(e.misure)) return; (e.tempi || []).forEach((v, i) => { const x = Number(v); if (isNaN(x) || x <= 0) return; const dd = Number(Array.isArray(e.distanze) && e.distanze[i] != null ? e.distanze[i] : e.distanza) || 0; if (dd > 0 && (perDist[dd] == null || x < perDist[dd])) perDist[dd] = x; if (best == null || x < best) best = x; }); });
+    out.tempo = best; out.perDist = perDist; return out;
   }
   let best = null, volM = 0;
+  const perDist = {};   // miglior tempo PER DISTANZA: confrontare un 30 m con un 60 m non ha senso
   (d.elementi || []).forEach(e => {
-    (e.tempi || []).forEach(v => { const x = Number(v); if (!isNaN(x) && x > 0 && (best == null || x < best)) best = x; });
+    if (e.salti || e.seg || e.fk || Array.isArray(e.misure)) return;
+    (e.tempi || []).forEach((v, i) => {
+      const x = Number(v); if (isNaN(x) || x <= 0) return;
+      const dd = Number(Array.isArray(e.distanze) && e.distanze[i] != null ? e.distanze[i] : e.distanza) || 0;
+      if (dd > 0 && (perDist[dd] == null || x < perDist[dd])) perDist[dd] = x;
+      if (best == null || x < best) best = x;
+    });
     const rip = Number(e.ripetute) || 0, dist = Number(e.distanza) || 0; if (rip && dist) volM += rip * dist;
   });
-  out.tempo = best; out.volumeM = volM || null; return out;
+  out.tempo = best; out.perDist = perDist; out.volumeM = volM || null; return out;
 }
 // come è andato UN giorno per UN atleta (nelle N settimane)
 function _riepGiornoAtleta(a, g, tipo, m, giorno) {
@@ -175,9 +186,16 @@ function _riepGiornoAtletaLinea(a, info, g) {
   const done = info.done, first = done[0].met, last = done[done.length - 1].met, multi = done.length > 1;
   const parts = [];
   const disc = a.disciplina;
-  if (first.tempo != null && last.tempo != null) {
-    const dlt = last.tempo - first.tempo, cls = !multi || dlt === 0 ? "" : (dlt < 0 ? "g" : "r");
-    parts.push(`tempo ${_rFmtMis(disc, first.tempo)}${multi ? " → " + _rFmtMis(disc, last.tempo) + ` <span class="${cls}">(${dlt < 0 ? "−" : dlt > 0 ? "+" : ""}${_rFmtMis(disc, Math.abs(dlt))})</span>` : ""}`);
+  // velocità: confronto SOLO sulla stessa distanza (la più lunga in comune tra prima e ultima seduta)
+  const comuni = (first.perDist && last.perDist) ? Object.keys(first.perDist).filter(k => last.perDist[k] != null).map(Number).sort((x, y) => y - x) : [];
+  if (multi && comuni.length) {
+    const dd = comuni[0], t1 = first.perDist[dd], t2 = last.perDist[dd], dlt = t2 - t1, cls = dlt === 0 ? "" : (dlt < 0 ? "g" : "r");
+    parts.push(`${dd} m ${_rFmtMis(disc, t1)} → ${_rFmtMis(disc, t2)} <span class="${cls}">(${dlt < 0 ? "−" : dlt > 0 ? "+" : ""}${_rFmtMis(disc, Math.abs(dlt))})</span>`);
+  } else if (!multi && first.perDist && Object.keys(first.perDist).length) {
+    const dd = Object.keys(first.perDist).map(Number).sort((x, y) => y - x)[0];
+    parts.push(`${dd} m ${_rFmtMis(disc, first.perDist[dd])}`);
+  } else if (g === "mezzo" && first.tempo != null && last.tempo != null && !multi) {
+    parts.push(`tempo ${_rFmtMis(disc, first.tempo)}`);
   }
   if (first.volumeM != null && last.volumeM != null) {
     const dv = last.volumeM - first.volumeM, cls = !multi || dv === 0 ? "" : (dv > 0 ? "g" : "y");

@@ -35,7 +35,9 @@ function _zipStore(files) {
 
 // ---------- helper celle ----------
 function _colL(n) { let s = ""; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = (n - m - 1) / 26 | 0; } return s; }
-function _xe(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+// tolgo anche i caratteri di controllo vietati in XML (es. un "tab verticale" incollato da un'altra app):
+// uno solo bastava perché Excel rifiutasse di aprire il file
+function _xe(s) { return String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
 function _cellXml(ref, val, s) {
   const sa = s != null ? ` s="${s}"` : "";
   if (val === null || val === undefined || val === "") return `<c r="${ref}"${sa}/>`;
@@ -197,9 +199,25 @@ function _fSvolti() {
       const base = [{ v: nm, s: 2 }, { v: sv.data, s: 2 }, { v: sv.tipo, s: 2 }, { v: sv.giorno || "", s: 2 }, { v: sv.durata_min || "", s: 2 }, { v: sv.rpe || "", s: 2 }, { v: sv.fastidi ? "sì" : "", s: sv.fastidi ? 4 : 2 }];
       if (sv.tipo === "pista") {
         (d.elementi || []).forEach(e => {
+          // lanci / salti / continuo / corsa a tratti / fartlek: prima uscivano come "undefined m" / "undefined×undefined"
+          if (Array.isArray(e.misure) && !e.corsa) {
+            const f = e.misure.filter(v => v != null), best = f.length ? Math.max(...f) : null;
+            rows.push(base.concat([{ v: e.mezzo || "lanci", s: 2 }, { v: (e.lanci || "") + " lanci" + (e.kg ? " · " + e.kg + " kg" : ""), s: 2 }, { v: "", s: 2 }, { v: "", s: 2 }, { v: f.map(t => Number(t).toFixed(2)).join(" · "), s: 2 }, { v: best != null ? Number(best.toFixed(2)) : "", s: 2 }]));
+            return;
+          }
+          if (e.salti) {
+            const f = (e.misureSalti || []).filter(v => v != null), best = f.length ? Math.max(...f) : null;
+            rows.push(base.concat([{ v: e.contenuto || "salti", s: 2 }, { v: (e.ripetute || "") + " salti", s: 2 }, { v: "", s: 2 }, { v: "", s: 2 }, { v: f.map(t => Number(t).toFixed(2)).join(" · "), s: 2 }, { v: best != null ? Number(best.toFixed(2)) : "", s: 2 }]));
+            return;
+          }
+          if (e.min != null || e.seg || e.fk) {
+            rows.push(base.concat([{ v: e.contenuto || e.mezzo || (e.fk ? "fartlek" : e.seg ? "corsa a tratti" : "continuo"), s: 2 }, { v: e.min != null ? e.min + "′" : "", s: 2 }, { v: "", s: 2 }, { v: "", s: 2 }, { v: "", s: 2 }, { v: "", s: 2 }]));
+            return;
+          }
           const f = (e.tempi || []).filter(v => v != null), best = f.length ? Math.min(...f) : null;
           const sBest = (best != null && e.target != null) ? (best <= e.target ? 3 : 4) : 2;
-          rows.push(base.concat([{ v: e.distanza + " m", s: 2 }, { v: e.ripetute + "×" + e.distanza, s: 2 }, { v: e.percentuale || "", s: 2 }, { v: e.target != null ? e.target : "", s: 2 }, { v: f.map(t => Number(t).toFixed(2)).join(" · "), s: 2 }, { v: best != null ? Number(best.toFixed(2)) : "", s: sBest }]));
+          const dist = (e.distanza != null && e.distanza !== "" && e.distanza !== 0) ? e.distanza : (Array.isArray(e.distanze) ? e.distanze.join("-") : "");
+          rows.push(base.concat([{ v: dist ? dist + " m" : (e.contenuto || ""), s: 2 }, { v: (e.ripetute != null ? e.ripetute + "×" : "") + dist, s: 2 }, { v: e.percentuale || "", s: 2 }, { v: e.target != null ? e.target : "", s: 2 }, { v: f.map(t => Number(t).toFixed(2)).join(" · "), s: 2 }, { v: best != null ? Number(best.toFixed(2)) : "", s: sBest }]));
         });
       } else {
         (d.esercizi || []).forEach(x => {

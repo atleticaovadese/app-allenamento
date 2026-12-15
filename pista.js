@@ -714,6 +714,27 @@ function _settMadre(tipo, wk) {
   return (gg && gg.settimane && gg.settimane[wk]) || null;
 }
 function _rigaNonVuota(r) { return r && Object.keys(r).some(k => k !== "nota" && r[k] !== "" && r[k] != null); }
+// copia PROFONDA di una riga: prima {...r} lasciava condivisi gli array interni (blocchi del fartlek) →
+// modificando la settimana 3 cambiavano anche la 1, la 2, la 4… e perfino il programma madre (da "= come il madre").
+function _clonaRiga(r) { try { return JSON.parse(JSON.stringify(r || {})); } catch (e) { return { ...r }; } }
+// riduce/aumenta il VOLUME di una riga del fattore f (scarico < 1, progressione > 1). Oltre a ripetute (n) e
+// minuti (min) ora tocca anche: set compatti nella distanza ("5x1000" → ripetute, "2x4x150" → ripetute della
+// serie, "2x250-180" → moltiplicatore), ripetizioni del fartlek (fkRip), minuti di bici (bMin).
+// Un valore non numerico (es. n = "3-4") resta com'è invece di diventare NaN.
+function _scalaVolumeRiga(nr, f) {
+  const sc = v => String(Math.max(1, Math.round(Number(v) * f)));
+  const nNum = nr.n !== "" && nr.n != null && Number(nr.n) > 0;
+  if (nNum) nr.n = sc(nr.n);
+  if (Number(nr.min) > 0) nr.min = sc(nr.min);
+  if (Number(nr.fkRip) > 0) nr.fkRip = sc(nr.fkRip);
+  if (Number(nr.bMin) > 0) nr.bMin = sc(nr.bMin);
+  if (!nNum && typeof nr.distanza === "string") {
+    let m = nr.distanza.match(/^(\s*\d+\s*[x×]\s*)(\d+)(\s*[x×]\s*.+)$/i);           // 2x4x150 → 2x2x150
+    if (m) nr.distanza = m[1] + sc(m[2]) + m[3];
+    else if ((m = nr.distanza.match(/^(\s*)(\d+)(\s*[x×]\s*\S.*)$/i))) nr.distanza = m[1] + sc(m[2]) + m[3];   // 5x1000 · 2x250-180
+  }
+  return nr;
+}
 // applica la scelta della finestrella alla settimana `toWk` del giorno corrente (pista/mezzo/lanci)
 function pistaSettImposta(toWk, val) {
   if (!val) return;
@@ -725,7 +746,7 @@ function pistaSettImposta(toWk, val) {
   else if (val.indexOf("copy:") === 0) { src = g.settimane[Number(val.slice(5))]; nomeSrc = "Settimana " + (Number(val.slice(5)) + 1); }
   if (!src) return;
   if (typeof confirm === "function" && (dst.righe || []).some(_rigaNonVuota) && !confirm(`Sostituire la Settimana ${toWk + 1} con «${nomeSrc}»?\nIl contenuto attuale verrà sostituito.`)) return;
-  dst.righe = (src.righe || []).map(r => ({ ...r }));
+  dst.righe = (src.righe || []).map(_clonaRiga);
   dst.nota = src.nota || "";
   savePista(); disegna();
 }
@@ -735,11 +756,8 @@ function pistaCopiaSettimana() {
   while (g.settimane.length < n) g.settimane.push(settVuota());
   const src = g.settimane[0];
   for (let s = 1; s < n; s++) {
-    const righe = (src.righe || []).map(r => ({ ...r }));
-    if (isScaricoIdx(m, s)) { const f = scaricoFattore(m); righe.forEach(r => {
-      if (r.n) r.n = Math.max(1, Math.round(Number(r.n) * f));
-      if (r.min) r.min = String(Math.max(1, Math.round(Number(r.min) * f)));   // corsa continua (mezzofondo)
-    }); }
+    const righe = (src.righe || []).map(_clonaRiga);
+    if (isScaricoIdx(m, s)) { const f = scaricoFattore(m); righe.forEach(r => _scalaVolumeRiga(r, f)); }
     g.settimane[s].righe = righe;
     g.settimane[s].nota = src.nota || "";
   }
@@ -772,16 +790,17 @@ function applicaProgrPista(s) {
   const tSel = document.getElementById("pgt-" + s), pSel = document.getElementById("pgp-" + s);
   const tipo = tSel ? tSel.value : "volume", pct = parseFloat(pSel ? pSel.value : "10");
   const g = giornoCorrente(), prev = g.settimane[s - 1], cur = g.settimane[s];
-  if (!prev || !(prev.righe || []).some(r => r.n || r.perc)) { alert("Compila prima la settimana precedente."); return; }
+  // (prima guardava solo n/perc: le settimane di mezzofondo fatte di minuti o set "5x1000" venivano rifiutate)
+  if (!prev || !(prev.righe || []).some(_rigaNonVuota)) { alert("Compila prima la settimana precedente."); return; }
   const f = 1 + pct / 100;
   const base = cur.righe || [];
-  const curVuota = !base.some(r => r.n || r.perc || r.contenuto);
+  const curVuota = !base.some(_rigaNonVuota);
   // il valore modificato si calcola dalla settimana precedente; l'ALTRA dimensione (e le modifiche già fatte) restano
   cur.righe = prev.righe.map((pr, i) => {
-    const nr = { ...((!curVuota && base[i]) ? base[i] : pr) };
+    const nr = _clonaRiga((!curVuota && base[i]) ? base[i] : pr);
     if (tipo === "volume") {
-      const n = Number(pr.n); if (n > 0) nr.n = String(Math.max(1, Math.round(n * f)));
-      const mn = Number(pr.min); if (mn > 0) nr.min = String(Math.max(1, Math.round(mn * f)));   // corsa continua (mezzofondo)
+      const tmp = _scalaVolumeRiga(_clonaRiga(pr), f);
+      ["n", "min", "fkRip", "bMin", "distanza"].forEach(k => { if (tmp[k] !== pr[k]) nr[k] = tmp[k]; });
     }
     else { const p = parseFloat(String(pr.perc).replace(",", ".")); if (p > 0) nr.perc = String(Math.min(100, Math.round((p + pct) * 10) / 10)); } // additiva: 85 + 2.5 = 87.5
     return nr;
@@ -794,13 +813,8 @@ function applicaScaricoPista(s) {
   if (s < 1) return;
   const f = scaricoFattore(pistaInit().mesocicli[S.pistaMeso]);
   const g = giornoCorrente(), prev = g.settimane[s - 1], cur = g.settimane[s];
-  if (!prev || !(prev.righe || []).some(r => r.n || r.min)) { alert("Compila prima la settimana precedente."); return; }
-  cur.righe = prev.righe.map(r => {
-    const nr = { ...r };
-    const n = Number(r.n); if (n > 0) nr.n = String(Math.max(1, Math.round(n * f)));
-    const mn = Number(r.min); if (mn > 0) nr.min = String(Math.max(1, Math.round(mn * f)));   // corsa continua (mezzofondo)
-    return nr;
-  });
+  if (!prev || !(prev.righe || []).some(_rigaNonVuota)) { alert("Compila prima la settimana precedente."); return; }
+  cur.righe = prev.righe.map(r => _scalaVolumeRiga(_clonaRiga(r), f));
   cur.nota = prev.nota || "";
   savePista(); disegna();
 }
@@ -1012,7 +1026,8 @@ function pistaPB() {
   if (p.atletaRif) {
     const a = DEMO.atleti.find(x => x.id === p.atletaRif);
     if (a && a.scheda) {
-      const md = p.profilo.indexOf("400") === 0 ? 400 : p.profilo.indexOf("200") === 0 ? 200 : p.profilo.indexOf("60") === 0 ? 60 : 100;
+      const pr = p.profilo || "";   // profilo non ancora scelto: prima andava in errore
+      const md = pr.indexOf("400") === 0 ? 400 : pr.indexOf("200") === 0 ? 200 : pr.indexOf("60") === 0 ? 60 : 100;
       const g = (typeof pbRif === "function") ? (pbRif(a, md, true) || pbRif(a, md, false)) : null;   // PB di gara, poi allenamento
       if (g != null) return g;
     }
@@ -1048,6 +1063,9 @@ function optDistPista(val, profilo) {
 // D>60: ritmo reale del tratto 60→100 (include il decadimento) → lineare oltre il 100. D≤60: forma della curva ancorata al 60.
 function _tempoDoppioPB(D, t60, t100, co) {
   if (!(t60 > 0) || !(t100 > 0) || !(t100 > t60) || !(D > 0)) return null;
+  // oltre i 150 m l'estrapolazione a velocità costante (quella massima 60→100) ignora il calo di velocità:
+  // 200-400 m uscivano troppo veloci (es. 400 m da 11"0 sui 100 → ~41"). Lì si usa la curva della specialità.
+  if (D > 150) return null;
   const v = 40 / (t100 - t60);   // m/s medi nel tratto 60→100
   if (!(v > 0)) return null;
   if (D > 60) return t100 + (D - 100) / v;

@@ -1,7 +1,10 @@
 // Service worker: rete-prima, con la cache come riserva quando si è offline.
 // Così durante lo sviluppo si vede sempre l'ultima versione, ma l'app
 // continua ad aprirsi anche senza connessione.
-const CACHE = "allenamento-cache-2";
+// v3 (dic 2026): prima cachava TUTTO, anche le risposte del database (Supabase) e del login → da offline
+// poteva restituire dati vecchi o di un altro utente. Ora solo i file dell'app (stessa origine) e la libreria
+// da CDN, solo risposte OK, e una sola copia per file (le versioni ?v= vecchie vengono tolte).
+const CACHE = "allenamento-cache-3";
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil((async () => {
@@ -11,15 +14,28 @@ self.addEventListener("activate", (e) => e.waitUntil((async () => {
 })()));
 
 self.addEventListener("fetch", (e) => {
-  if (e.request.method !== "GET") return;
+  const req = e.request;
+  if (req.method !== "GET") return;
+  let url;
+  try { url = new URL(req.url); } catch (_) { return; }
+  const stessaOrigine = url.origin === self.location.origin;
+  const cdn = url.hostname === "cdn.jsdelivr.net";
+  if (!stessaOrigine && !cdn) return;                          // database, login, API esterne: MAI in cache
+  if (stessaOrigine && url.searchParams.has("nc")) return;     // controllo versione (config.js?nc=…): sempre dalla rete
   e.respondWith(
-    fetch(e.request)
+    fetch(req)
       .then((res) => {
-        const copia = res.clone();
-        caches.open(CACHE).then((c) => c.put(e.request, copia)).catch(() => {});
+        if (res && res.ok && (res.type === "basic" || res.type === "cors")) {
+          const copia = res.clone();
+          caches.open(CACHE).then(async (c) => {
+            // una sola copia per file: tolgo le versioni precedenti (stesso percorso, ?v= diverso)
+            try { const vecchie = await c.keys(); await Promise.all(vecchie.filter(k => { try { const u = new URL(k.url); return u.origin === url.origin && u.pathname === url.pathname && k.url !== req.url; } catch (_) { return false; } }).map(k => c.delete(k))); } catch (_) { }
+            await c.put(req, copia);
+          }).catch(() => { });
+        }
         return res;
       })
-      .catch(() => caches.match(e.request))
+      .catch(() => caches.match(req).then(r => r || caches.match(req, { ignoreSearch: true })))
   );
 });
 

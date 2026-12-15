@@ -21,6 +21,16 @@ function diarioCompleto(d) { return prontezza(d) !== null; }
 // (il diario è un check del mattino: così aprono l'app e lo compilano). Mostrato in cima a tutte le sue schermate
 // tranne mentre lo sta compilando o è dentro una seduta.
 const _DIARIO_ORA_PROMEMORIA = 12;
+// diario di oggi "vuoto" (stessi campi del demo)
+function _diarioVuoto() { return { data: "oggi", oreSonno: 7.5, sonno_qualita: null, stress: null, dolori: null, energia: null, peso: null, ciclo: false, fastidi: false, doveFastidi: "", note: "", salvato: false }; }
+// se l'app resta aperta dopo mezzanotte (o entra un altro utente) il diario "di oggi" va rimesso a zero:
+// prima restava quello di ieri → "Fatto ✓" e niente pulsante Salva, il diario di oggi non si compilava mai.
+function _diarioAllinea() {
+  const d = DEMO.diarioOggi; if (!d || typeof oggiISO !== "function") return;
+  const oggi = oggiISO(), uid = (S.utente && (S.utente.atletaId || S.utente.id)) || "";
+  if (d._giorno === undefined) { d._giorno = oggi; d._uid = uid; return; }
+  if (d._giorno !== oggi || d._uid !== uid) DEMO.diarioOggi = Object.assign(_diarioVuoto(), { _giorno: oggi, _uid: uid });
+}
 function _promemoriaDiario() {
   if (S.utente && S.utente.ruolo === "coach") return "";
   if (S.vista === "diario" || S.seduta) return "";              // sta già compilando / è in allenamento

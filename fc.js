@@ -42,12 +42,22 @@ function _fcParse(text) {
     });
   } else {
     const segs = Array.prototype.slice.call(doc.getElementsByTagName("trkseg"));
+    // GPX non ha la distanza: la calcolo dalle coordinate (formula di Haversine), così il riconoscimento
+    // delle ripetute via GPS funziona anche con i file GPX (prima la distanza era sempre vuota)
+    const R = 6371000, rad = x => x * Math.PI / 180;
+    let distCum = 0, prev = null;
     (segs.length ? segs : [doc]).forEach(seg => {
       const tps = Array.prototype.slice.call(seg.getElementsByTagName("trkpt")).map(tp => {
         const tm = toMs((tp.getElementsByTagName("time")[0] || {}).textContent);
         let hr = null; const ext = tp.getElementsByTagName("extensions")[0];
         if (ext) { const all = ext.getElementsByTagName("*"); for (let i = 0; i < all.length; i++) { if ((all[i].localName || all[i].nodeName.replace(/^.*:/, "")).toLowerCase() === "hr") { hr = Number(all[i].textContent); break; } } }
-        return { tm, hr: hr > 0 ? hr : null, dist: null };
+        const lat = parseFloat(tp.getAttribute("lat")), lon = parseFloat(tp.getAttribute("lon"));
+        let dist = null;
+        if (!isNaN(lat) && !isNaN(lon)) {
+          if (prev) { const dLa = rad(lat - prev.lat), dLo = rad(lon - prev.lon); const a = Math.sin(dLa / 2) ** 2 + Math.cos(rad(prev.lat)) * Math.cos(rad(lat)) * Math.sin(dLo / 2) ** 2; distCum += 2 * R * Math.asin(Math.min(1, Math.sqrt(a))); }
+          prev = { lat, lon }; dist = Math.round(distCum * 10) / 10;
+        }
+        return { tm, hr: hr > 0 ? hr : null, dist };
       }).filter(p => p.tm != null);
       lapsRaw.push({ tps, tot: null, distTot: null });
     });
@@ -69,6 +79,7 @@ function _fcParse(text) {
   if (!points.length) return { error: "Nessun dato di frequenza cardiaca nel file." };
   points.sort((a, b) => a.t - b.t);
   const allHr = points.map(p => p.hr).filter(h => h != null && h > 0);
+  if (!allHr.length) return { error: "Nel file non c'è la frequenza cardiaca (l'orologio/fascia non l'ha registrata)." };   // prima: grafico pieno di Infinity
   return { points, laps, durataTot: Math.round(points[points.length - 1].t / 1000), hrMedia: allHr.length ? Math.round(allHr.reduce((a, b) => a + b, 0) / allHr.length) : null, hrMax: allHr.length ? Math.max.apply(null, allHr) : null, nFc: allHr.length };
 }
 
@@ -122,7 +133,15 @@ function _fitParse(buffer) {
     let guard = 0;
     while (pos < dataEnd && guard++ < 2000000) {
       const h = dv.getUint8(pos); pos++;
-      if (h & 0x40) {                     // DEFINIZIONE
+      if (h & 0x80) {                     // DATO con header COMPRESSO (timestamp relativo): va controllato PRIMA del bit 0x40,
+        const lt = (h >> 5) & 0x3;        // che qui fa parte del tipo locale (prima un tipo 2/3 veniva letto come definizione)
+        const def = defs[lt]; if (!def) break;
+        const off = h & 0x1f;
+        if (lastTs != null) { let ts = (lastTs & ~0x1f) + off; if (off < (lastTs & 0x1f)) ts += 0x20; lastTs = ts; }
+        const r = readMsg(pos, def); pos = r.p;
+        if (r.vals[253] == null && lastTs != null) r.vals[253] = lastTs;
+        onMsg(def.g, r.vals);
+      } else if (h & 0x40) {              // DEFINIZIONE
         const lt = h & 0x0f, hasDev = (h & 0x20) !== 0;
         pos++;                            // reserved
         const le = dv.getUint8(pos) === 0; pos++;
@@ -132,13 +151,13 @@ function _fitParse(buffer) {
         for (let f = 0; f < n; f++) { fields.push({ num: dv.getUint8(pos), size: dv.getUint8(pos + 1), baseType: dv.getUint8(pos + 2) }); pos += 3; }
         if (hasDev) { const nd = dv.getUint8(pos); pos++; for (let f = 0; f < nd; f++) { fields.push({ num: -1, size: dv.getUint8(pos + 1), baseType: 0x0d }); pos += 3; } }
         defs[lt] = { le, g, fields };
-      } else {                            // DATO (header normale o compresso)
-        const lt = (h & 0x80) ? ((h >> 5) & 0x3) : (h & 0x0f);
+      } else {                            // DATO (header normale)
+        const lt = h & 0x0f;
         const def = defs[lt]; if (!def) break;
         const r = readMsg(pos, def); pos = r.p; onMsg(def.g, r.vals);
       }
     }
-    if (!records.length) return { error: "Nessun dato di frequenza cardiaca nel file .FIT." };
+    if (!records.length || !records.some(r => r.hr != null)) return { error: "Nel file .FIT non c'è la frequenza cardiaca (l'orologio/fascia non l'ha registrata)." };
     let t0 = null; records.forEach(r => { if (t0 == null || r.ts < t0) t0 = r.ts; });
     const points = records.map(r => ({ t: (r.ts - t0) * 1000, hr: r.hr, dist: r.dist })).sort((a, b) => a.t - b.t);
     const laps = [];

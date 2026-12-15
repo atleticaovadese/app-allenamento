@@ -443,6 +443,16 @@ function _notifPront(v) {
 }
 // fastidio ATTIVO di un atleta (dal diario): il più recente con fastidi=true, entro 45 gg,
 // non ancora "spento" (data > fastidiRisolti[atletaId]). Ritorna {data, dove} o null.
+// primo giorno dell'episodio di fastidio che arriva fino a `fino` (giorni con fastidio senza pause > 7 giorni)
+function _inizioEpisodioFastidio(a, fino) {
+  const cutoff = (DEMO.fastidiRisolti || {})[a.id] || "";
+  const date = ((DEMO.diariStorico || {})[a.id] || []).filter(v => v.fastidi && v.data && v.data <= fino && (!cutoff || v.data > cutoff)).map(v => v.data).sort().reverse();
+  let inizio = fino;
+  for (const d of date) {
+    if ((new Date(inizio + "T00:00:00") - new Date(d + "T00:00:00")) / 86400000 <= 7) inizio = d < inizio ? d : inizio; else break;
+  }
+  return inizio;
+}
 function fastidioAttivoAtleta(a) {
   if (!a) return null;
   const cutoff = (DEMO.fastidiRisolti || {})[a.id] || "";
@@ -486,22 +496,27 @@ function notificheCoach(includiVisti) {
     // fastidio ATTIVO dal diario (rispetta il "✓ Passato" degli Infortuni)
     const storia = ((DEMO.diariStorico || {})[a.id] || []).slice().sort((x, y) => x.data < y.data ? 1 : -1);
     const fa = fastidioAttivoAtleta(a);
-    if (fa) add(a, "fastidio", "y", fa.data, `Fastidio segnalato nel diario${fa.dove ? ": " + fa.dove : ""}`, "att");   // chiave stabile per atleta: chiusa una volta, non ricompare ogni giorno
+    // chiave = INIZIO dell'episodio (giorni con fastidio senza pause > 7 gg): chiusa una volta non ricompare ogni
+    // giorno, ma un fastidio NUOVO settimane dopo torna a farsi vedere (prima la chiave era fissa → sparito per sempre)
+    if (fa) add(a, "fastidio", "y", fa.data, `Fastidio segnalato nel diario${fa.dove ? ": " + fa.dove : ""}`, "att|" + _inizioEpisodioFastidio(a, fa.data));
     // warning già calcolati (sig = testo → cambia se il warning cambia)
     const m = (DEMO.mon || {})[a.id] || {};
-    const haAlert = m.alert && m.alert.length;
+    // il promemoria ASIMMETRIE non è un warning di carico: non deve spegnere i controlli di prontezza/ACWR
+    const haAlert = (m.alert || []).some(x => x && x[2] !== "asimmetria");
+    const sett = iso => { const d = iso ? new Date(iso + "T00:00:00") : new Date(); const lun = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7)); return lun.getFullYear() + "-" + String(lun.getMonth() + 1).padStart(2, "0") + "-" + String(lun.getDate()).padStart(2, "0"); };
     (m.alert || []).forEach(([lv, t]) => { if (lv === "r" || lv === "w") add(a, "monitor", _NOTIF_LV[lv] || "y", "", t, t.replace(/[\d.,%]+/g, "").replace(/\s+/g, " ").trim()); });   // sig senza numeri: il drift del valore non la fa ricomparire
     // atleti senza warning pre-calcolati: calo condizione + ACWR (sig = valore → ricompare se peggiora)
     if (!haAlert) {
       if (storia.length) {
         const p = _notifPront(storia[0]);
-        if (p != null && p < sog.prontezzaBassa) add(a, "prontezza", "y", storia[0].data, `Prontezza bassa: ${p.toFixed(1)}/5`, "pr");
-        else if (p != null) { const prev = storia.slice(1, 6).map(_notifPront).filter(x => x != null); if (prev.length >= 3) { const med = prev.reduce((s, x) => s + x, 0) / prev.length; if (med - p >= 1.0) add(a, "prontezza", "y", storia[0].data, `Calo di condizione: prontezza ${p.toFixed(1)} (media recente ${med.toFixed(1)})`, "pr"); } }
+        // chiave per SETTIMANA: letta una volta non ricompare ogni giorno, ma la settimana dopo sì (prima: mai più)
+        if (p != null && p < sog.prontezzaBassa) add(a, "prontezza", "y", storia[0].data, `Prontezza bassa: ${p.toFixed(1)}/5`, "pr|" + sett(storia[0].data));
+        else if (p != null) { const prev = storia.slice(1, 6).map(_notifPront).filter(x => x != null); if (prev.length >= 3) { const med = prev.reduce((s, x) => s + x, 0) / prev.length; if (med - p >= 1.0) add(a, "prontezza", "y", storia[0].data, `Calo di condizione: prontezza ${p.toFixed(1)} (media recente ${med.toFixed(1)})`, "pr|" + sett(storia[0].data)); } }
       }
       const ac = parseFloat(String(m.acwr).replace(",", "."));
       if (!isNaN(ac) && m.acwrOk) {   // solo se l'ACWR è affidabile (~4 settimane, ≥6 sedute): niente falsi allarmi
-        if (ac > sog.acwrAlto) add(a, "acwr", "r", "", `ACWR alto ${ac.toFixed(2)}: picco di carico (rischio)`, "alto");
-        else if (ac < 0.8) add(a, "acwr", "y", "", `ACWR basso ${ac.toFixed(2)}: carico giù / calo di condizione`, "basso");
+        if (ac > sog.acwrAlto) add(a, "acwr", "r", "", `ACWR alto ${ac.toFixed(2)}: picco di carico (rischio)`, "alto|" + sett());
+        else if (ac < 0.8) add(a, "acwr", "y", "", `ACWR basso ${ac.toFixed(2)}: carico giù / calo di condizione`, "basso|" + sett());
       }
     }
     // sedute svolte recenti: sforzo altissimo (RPE > soglia) o lavoro NON completato (dal singolo esercizio/ripetuta)
@@ -1054,7 +1069,7 @@ const STATO_INF = ["Attivo", "In recupero", "Risolto"];
 function pillStato(s) { return s === "Risolto" ? "p-verde" : s === "In recupero" ? "p-giallo" : "p-rosso"; }
 function giorniTra(aISO, bISO) { if (!aISO || !bISO) return null; const d = (new Date(bISO) - new Date(aISO)) / 86400000; return isNaN(d) ? null : Math.round(d); }
 function durataInf(inf) {
-  const oggi = new Date().toISOString().slice(0, 10);
+  const oggi = oggiISO();
   if (inf.dataRientro) { const g = giorniTra(inf.dataInizio, inf.dataRientro); return g != null ? `${g} gg` : ""; }
   if (inf.dataInizio) { const g = giorniTra(inf.dataInizio, oggi); return g != null ? `${g} gg (in corso)` : ""; }
   return "";
@@ -1093,7 +1108,7 @@ function vistaInfortuni() {
 }
 
 function apriInfortunio(atletaId, from) {
-  S.infortunio = { atletaId: atletaId || "", from: from || "infortuni", zona: "", lato: "", tipo: "", gravita: "", stato: "Attivo", dataInizio: new Date().toISOString().slice(0, 10), dataRientro: "", nota: "" };
+  S.infortunio = { atletaId: atletaId || "", from: from || "infortuni", zona: "", lato: "", tipo: "", gravita: "", stato: "Attivo", dataInizio: oggiISO(), dataRientro: "", nota: "" };
   disegna(); window.scrollTo(0, 0);
 }
 function chiudiInfortunio() { const f = S.infortunio && S.infortunio.from; S.infortunio = null; if (f && f !== "seduta") S.vista = f; disegna(); window.scrollTo(0, 0); }
@@ -1146,7 +1161,7 @@ async function salvaInfortunio() {
 async function risolviInfortunio(id) {
   const inf = (DEMO.infortuni || []).find(x => String(x.id) === String(id));
   if (!inf) return;
-  const oggi = new Date().toISOString().slice(0, 10);
+  const oggi = oggiISO();
   if (typeof aggiornaInfortunio === "function") await aggiornaInfortunio(id, { stato: "Risolto", data_rientro: oggi, aperto: false });
   inf.stato = "Risolto"; if (!inf.dataRientro) inf.dataRientro = oggi;
   disegna();
@@ -1241,8 +1256,8 @@ function vistaPrevenzione() {
   const righe = prevTestsAll().map(t => {
     const a = atl ? prevAsym(t.k) : null;
     const vid = t.video ? (/youtu\.be|watch\?v=|\/shorts\//.test(t.video)
-      ? ` <button class="vid-ic" style="border:0;background:none;cursor:pointer;padding:0" onclick="apriVideo('${String(t.nome).replace(/'/g, "\\'")}','${t.video}')">▶</button>`
-      : ` <a class="vid-ic" href="${t.video}" target="_blank" rel="noopener">🔎</a>`) : "";
+      ? ` <button class="vid-ic" style="border:0;background:none;cursor:pointer;padding:0" onclick="apriVideo('${escJ(t.nome)}','${escJ(t.video)}')">▶</button>`
+      : ` <a class="vid-ic" href="${urlSicuro(t.video)}" target="_blank" rel="noopener">🔎</a>`) : "";
     const del = String(t.k).indexOf("pc") === 0 ? ` <button class="chiudi" style="font-size:12px" onclick="delPrevTest('${t.k}')" aria-label="Rimuovi">✕</button>` : "";
     return `<tr>
       <td style="text-align:left">${t.nome}${vid}${del}<br><span class="et">${t.unita}</span></td>
@@ -1311,8 +1326,8 @@ function vistaPrevenzione() {
   <div class="card">
     <p class="et" style="margin-bottom:10px">Esercizi di prevenzione</p>
     ${prevEserciziAll().map((e, i) => { const n = e[0], d = e[1], q = e[2] || ""; const custom = i >= PREV_ESERCIZI.length; const link = /^https?:/.test(q) ? q : ("https://www.youtube.com/results?search_query=" + encodeURIComponent(q || n)); return `<div class="lib-row">
-      <div style="flex:1"><b style="font-size:14px">${n}</b><div class="et" style="margin:2px 0 0">${d || ""}</div></div>
-      <a class="vid-ic" href="${link}" target="_blank" rel="noopener">${/^https?:/.test(q) ? "▶" : "cerca ▶"}</a>
+      <div style="flex:1"><b style="font-size:14px">${escH(n)}</b><div class="et" style="margin:2px 0 0">${escH(d || "")}</div></div>
+      <a class="vid-ic" href="${urlSicuro(link)}" target="_blank" rel="noopener">${/^https?:/.test(q) ? "▶" : "cerca ▶"}</a>
       ${custom ? `<button class="chiudi" style="font-size:12px;margin-left:6px" onclick="delPrevEs(${i - PREV_ESERCIZI.length})" aria-label="Rimuovi">✕</button>` : ""}
     </div>`; }).join("")}
     <button class="btn btn-2" style="margin-top:10px;width:auto;padding:8px 14px" onclick="apriAddPrevEs()">＋ Aggiungi esercizio di prevenzione</button>
@@ -1912,6 +1927,8 @@ function ripristinaAdatta(wk) {
   if (!_adattaSelfMode()) {   // il coach ripristina = toglie anche l'adatta dell'atleta
     _adattaCancellaSlot(DEMO.adattaSelf || {}, s.atletaId, s.tipo, gk, wk);
     if (mi === 0) _adattaCancellaSlot(DEMO.adattaSelf || {}, s.atletaId, s.tipo, s.gi, wk);
+    // ...e lo toglie anche dal database (prima restava lì e ricompariva al prossimo avvio)
+    if (typeof salvaAdattaAtletaDB === "function") salvaAdattaAtletaDB(s.atletaId);
   }
   _adattaSalva();
   disegna();
@@ -2108,6 +2125,15 @@ function setAg(campo, val) {
   disegna(); window.scrollTo(0, 0);
 }
 function _agSalva() { if (typeof salvaCustom === "function") salvaCustom(); }
+// righe della settimana corrente SENZA modificare nulla (per controllare/chiedere prima di copiare:
+// _agEnsure crea lo slot e toglie l'adattamento dell'atleta → non va chiamato se poi il coach annulla)
+function _agRigheCorrenti(aid) {
+  const s = S.adattaGruppo, gk = _agGK();
+  const d = (((DEMO.overrideContenuto || {})[aid] || {})[s.tipo] || {})[gk];
+  if (d && d[s.wk]) return d[s.wk];
+  const atl = DEMO.atleti.find(x => x.id === aid);
+  return (typeof overrideRighe === "function" && overrideRighe(atl, s.tipo, s.mi, s.gi, s.wk)) || _agRigheBase(atl, s.gi, s.wk) || [];
+}
 function _agEnsure(aid) {
   const s = S.adattaGruppo, wk = s.wk, gk = _agGK();
   DEMO.overrideContenuto = DEMO.overrideContenuto || {};
@@ -2174,9 +2200,9 @@ function ripristinaAg(aid) {
 }
 function copiaAgSuTutte(aid) {
   const s = S.adattaGruppo, gk = _agGK(), nSett = _agNSett();
-  const src = _agEnsure(aid);
-  if (!src.length) { alert("Nessuna riga da copiare in questa settimana."); return; }
-  if (typeof confirm === "function" && !confirm(`Copiare la Settimana ${s.wk + 1} di ${(DEMO.atleti.find(x => x.id === aid) || {}).nome || "questo atleta"} su TUTTE le settimane di questo giorno?`)) return;
+  if (!_agRigheCorrenti(aid).length) { alert("Nessuna riga da copiare in questa settimana."); return; }
+  if (typeof confirm === "function" && !confirm(`Copiare la Settimana ${s.wk + 1} di ${(DEMO.atleti.find(x => x.id === aid) || {}).nome || "questo atleta"} su TUTTE le settimane di questo giorno?`)) { disegna(); return; }
+  const src = _agEnsure(aid);   // solo dopo la conferma
   const g = DEMO.overrideContenuto[aid][s.tipo][gk];
   for (let w = 0; w < nSett; w++) { if (w !== s.wk) { g[w] = JSON.parse(JSON.stringify(src)); if (typeof _coachPrendeSlot === "function") _coachPrendeSlot(aid, s.tipo, gk, w); } }
   _agSalva(); disegna();
@@ -2193,11 +2219,11 @@ function copiaAgFinoA(aid, toWk) {
   const s = S.adattaGruppo, gk = _agGK(), nSett = _agNSett();
   if (!(toWk > s.wk)) { disegna(); return; }
   if (toWk >= nSett) toWk = nSett - 1;
-  const src = _agEnsure(aid);
-  if (!src.length) { alert("Nessuna riga da copiare in questa settimana."); return; }
+  if (!_agRigheCorrenti(aid).length) { alert("Nessuna riga da copiare in questa settimana."); disegna(); return; }
   const nomeA = (DEMO.atleti.find(x => x.id === aid) || {}).nome || "questo atleta";
   const quante = toWk - s.wk;
   if (typeof confirm === "function" && !confirm(`Copiare la Settimana ${s.wk + 1} di ${nomeA} sulle ${quante === 1 ? "prossima settimana" : "prossime " + quante + " settimane"} (fino alla Settimana ${toWk + 1})?\nSostituisce il loro contenuto.`)) { disegna(); return; }
+  const src = _agEnsure(aid);   // solo dopo la conferma
   const g = DEMO.overrideContenuto[aid][s.tipo][gk];
   for (let w = s.wk + 1; w <= toWk; w++) { g[w] = JSON.parse(JSON.stringify(src)); if (typeof _coachPrendeSlot === "function") _coachPrendeSlot(aid, s.tipo, gk, w); }
   _agSalva(); disegna();
@@ -2545,8 +2571,8 @@ function setScreeningAtleta(id) { screeningState.atletaRif = id; disegna(); }
 function _commentoScreening(atleta, giorni, ctx) {
   if (!atleta) return "";
   const id = atleta.id;
-  const oggiS = new Date().toISOString().slice(0, 10);
-  const dalS = ctx.dalS || new Date(Date.now() - giorni * 86400000).toISOString().slice(0, 10);
+  const oggiS = oggiISO();
+  const dalS = ctx.dalS || isoDiData(new Date(Date.now() - giorni * 86400000));
   const prog = (typeof contaProgrammate === "function") ? contaProgrammate(atleta, dalS, oggiS) : 0;
   const sedute = ctx.sedute, m = ctx.m || {};
   const isMezzo = (typeof gruppoDi === "function") && gruppoDi(atleta) === "mezzo";
@@ -2582,7 +2608,7 @@ function _commentoScreening(atleta, giorni, ctx) {
   // --- VERDETTO D'INSIEME: l'atleta sta migliorando? (confronto col periodo precedente di pari durata) ---
   const _1g = 86400000;
   const giorniWin = Math.max(1, Math.round((new Date(oggiS + "T00:00:00") - new Date(dalS + "T00:00:00")) / _1g));
-  const prevDal = new Date(new Date(dalS + "T00:00:00").getTime() - giorniWin * _1g).toISOString().slice(0, 10);
+  const prevDal = isoDiData(new Date(new Date(dalS + "T00:00:00").getTime() - giorniWin * _1g));
   const svAll = (DEMO.seduteSvolte && DEMO.seduteSvolte[id]) || [];
   const prevSed = svAll.filter(s => s.tipo !== "extra" && s.data >= prevDal && s.data < dalS).length;
   let score = 0; const perche = [];
@@ -2608,8 +2634,8 @@ function _commentoScreening(atleta, giorni, ctx) {
 }
 function bloccoScreening(atletaId, giorni, titolo, dalOverride) {
   const atleta = (DEMO.atleti || []).find(x => x.id === atletaId);
-  const oggiISO = new Date().toISOString().slice(0, 10);
-  const dalISO = dalOverride || new Date(Date.now() - giorni * 86400000).toISOString().slice(0, 10);
+  const oggiISO = isoDiData(new Date());
+  const dalISO = dalOverride || isoDiData(new Date(Date.now() - giorni * 86400000));
   const inWin = d => d && d >= dalISO && d <= oggiISO;
   const pista = (DEMO.pistaLog || []).filter(l => l.atletaId === atletaId && inWin(l.data));
   const pistaPrima = (DEMO.pistaLog || []).filter(l => l.atletaId === atletaId && l.data < dalISO);

@@ -1036,7 +1036,8 @@ function _recapPal(aid, es) {
   // --- massimale REGISTRATO (scheda) ---
   const a = DEMO.atleti.find(x => x.id === aid);
   const massEs = ((a && a.scheda && a.scheda.massimali) || []).filter(m => { const n1 = String(m[0]).toLowerCase(), n2 = String(es).toLowerCase(); return n1 === n2 || n1.indexOf(n2) >= 0 || n2.indexOf(n1) >= 0; });
-  const massSorted = massEs.slice().sort((x, y) => String(x[2] || "") < String(y[2] || "") ? -1 : 1);
+  // ordino per data ISO (m[5]); m[2] è l'etichetta "5 mar 2026" e in ordine alfabetico sbagliava il più recente
+  const massSorted = massEs.slice().sort((x, y) => String(x[5] || "") < String(y[5] || "") ? -1 : (String(x[5] || "") > String(y[5] || "") ? 1 : 0));
   const massUlt = massSorted.length ? massSorted[massSorted.length - 1] : null, massPrimo = massSorted.length ? massSorted[0] : null;
   let massVer = { dir: "na" };
   if (massSorted.length > 1) massVer = _rpVerdict(Number(massPrimo[1]), Number(massUlt[1]), 2);

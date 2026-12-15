@@ -277,7 +277,7 @@ function palSettImposta(toWk, val) {
   if (!src) return;
   const piena = (dst.righe || []).some(r => r && (r.esercizio || r.serie || r.rep || r.perc || r.peso));
   if (piena && typeof confirm === "function" && !confirm(`Sostituire la Settimana ${toWk + 1} con «${nomeSrc}»?\nIl contenuto attuale verrà sostituito.`)) return;
-  dst.righe = (src.righe || []).map(r => ({ ...r }));
+  dst.righe = (src.righe || []).map(r => (typeof _clonaRiga === "function" ? _clonaRiga(r) : { ...r }));
   dst.nota = src.nota || "";
   savePalestra(); disegna();
 }
@@ -285,8 +285,11 @@ function palCopiaSettimana() {
   const m = palestraInit().mesocicli[S.palMeso], g = m.giorni[S.palGiorno], n = nSettimaneMeso(m);
   while (g.settimane.length < n) g.settimane.push(palSettVuota());
   const src = g.settimane[0];
+  // le settimane 2…N già compilate vengono sovrascritte: chiedo prima (come le altre copie)
+  const piene = g.settimane.slice(1, n).some(w => (w.righe || []).some(r => r && (r.esercizio || r.serie || r.rep || r.perc || r.peso)));
+  if (piene && typeof confirm === "function" && !confirm("Copiare la Settimana 1 su tutte le altre?\nLe settimane già compilate verranno sostituite.")) return;
   for (let s = 1; s < n; s++) {
-    const righe = (src.righe || []).map(r => ({ ...r }));
+    const righe = (src.righe || []).map(r => (typeof _clonaRiga === "function" ? _clonaRiga(r) : { ...r }));
     if (isScaricoIdx(m, s)) { const f = scaricoFattore(m); righe.forEach(r => { const rp = Number(r.rep); if (rp > 0) r.rep = String(Math.max(1, Math.round(rp * f))); }); }
     g.settimane[s].righe = righe;
     g.settimane[s].nota = src.nota || "";
@@ -304,13 +307,31 @@ function applicaProgrPal(s) {
   const f = 1 + pct / 100;
   const base = cur.righe || [];
   const curVuota = !base.some(r => r.rep || r.perc || r.esercizio);
-  // il valore modificato si calcola dalla settimana precedente; l'ALTRA dimensione (e le modifiche già fatte) restano
-  cur.righe = prev.righe.map((pr, i) => {
-    const nr = { ...((!curVuota && base[i]) ? base[i] : pr) };
+  // il valore modificato si calcola dalla settimana precedente; l'ALTRA dimensione (e le modifiche già fatte) restano.
+  // Abbinamento per NOME dell'esercizio (prima per posizione: un esercizio aggiunto solo in questa settimana
+  // spariva, e con righe riordinate rep/% finivano sull'esercizio sbagliato).
+  const clona = r => (typeof _clonaRiga === "function" ? _clonaRiga(r) : { ...r });
+  const progredisci = (nr, pr) => {
     if (tipo === "volume") { const rp = Number(pr.rep); if (rp > 0) nr.rep = String(Math.max(1, Math.round(rp * f))); }
     else { const p = parseFloat(String(pr.perc).replace(",", ".")); if (p > 0) nr.perc = String(Math.min(100, Math.round((p + pct) * 10) / 10)); } // additiva: 80 + 2.5 = 82.5
     return nr;
-  });
+  };
+  if (curVuota) cur.righe = prev.righe.map(pr => progredisci(clona(pr), pr));
+  else {
+    const usati = [];
+    const nomiBase = new Set(base.map(r => (r && r.esercizio) || "").filter(Boolean));
+    const nuove = base.map((br, i) => {
+      let j = prev.righe.findIndex((pr, k) => !usati[k] && pr && br && (pr.esercizio || "") && (pr.esercizio || "") === (br.esercizio || ""));
+      // esercizio RINOMINATO/sostituito in questa settimana: riga alla stessa posizione, se il suo nome qui non c'è più
+      if (j < 0 && prev.righe[i] && !usati[i] && !nomiBase.has(prev.righe[i].esercizio || "")) j = i;
+      if (j < 0) return clona(br);              // esercizio solo di questa settimana: resta com'è
+      usati[j] = true;
+      return progredisci(clona(br), prev.righe[j]);
+    });
+    // settimana corrente più corta della precedente: completo con gli esercizi mancanti (come prima)
+    prev.righe.forEach((pr, k) => { if (!usati[k] && k >= base.length && pr && pr.esercizio) nuove.push(progredisci(clona(pr), pr)); });
+    cur.righe = nuove;
+  }
   if (curVuota) cur.nota = prev.nota || "";
   savePalestra(); disegna();
 }
@@ -320,7 +341,7 @@ function applicaScaricoPal(s) {
   const f = scaricoFattore(palestraInit().mesocicli[S.palMeso]);
   const g = palGiornoCorrente(), prev = g.settimane[s - 1], cur = g.settimane[s];
   if (!prev || !(prev.righe || []).some(r => r.rep)) { alert("Compila prima la settimana precedente."); return; }
-  cur.righe = prev.righe.map(r => { const nr = { ...r }; const rp = Number(r.rep); if (rp > 0) nr.rep = String(Math.max(1, Math.round(rp * f))); return nr; });
+  cur.righe = prev.righe.map(r => { const nr = (typeof _clonaRiga === "function" ? _clonaRiga(r) : { ...r }); const rp = Number(r.rep); if (rp > 0) nr.rep = String(Math.max(1, Math.round(rp * f))); return nr; });
   cur.nota = prev.nota || "";
   savePalestra(); disegna();
 }

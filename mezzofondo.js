@@ -283,7 +283,8 @@ function _mzRigaSec(p, r) { return r.mezzo ? ritmoMezzo(_mzPistaRef(p), r.mezzo,
 // "2x4x150" → 2 serie × 4 ripetute × 150 m (totale 8×150) · "4x150" → 4 × 150 · un solo numero → null (riga normale)
 function _mzSet(s) {
   if (s == null || s === "") return null;
-  const parts = String(s).toLowerCase().replace(/×/g, "x").split("x").map(x => parseFloat(String(x).replace(",", "."))).filter(x => x > 0);
+  // via le parentesi: "3x(4x200)" = 3 serie × 4 × 200 (prima contava 3×200)
+  const parts = String(s).toLowerCase().replace(/×/g, "x").replace(/[()\[\]]/g, "").split("x").map(x => parseFloat(String(x).replace(",", "."))).filter(x => x > 0);
   if (parts.length < 2) return null;
   const dist = parts[parts.length - 1], fattori = parts.slice(0, -1);
   const totReps = fattori.reduce((a, b) => a * b, 1);
@@ -745,7 +746,7 @@ function vLT2diAtleta(atleta) {
 // motore: legge il test → baseline, LT1/LT2, Dmax, ritmi, FC, prospetto
 function analisiLattato(test, atleta) {
   test = test || {};
-  const lt2T = Number(test.lt2Target) || 4.0;
+  const lt2T = Number(String(test.lt2Target == null ? "" : test.lt2Target).replace(",", ".")) || 4.0;   // "3,5" con la virgola: prima tornava a 4.0
   const pts = [];
   (test.steps || []).forEach(s => {
     const v = _mzVelKmh(s.min, s.sec);
@@ -1888,7 +1889,7 @@ function kmPerMeso(a) {
 function _notaTempiMezzo(id) {
   const log = (DEMO.pistaLog || []).filter(l => l.atletaId === id && l.velocita != null && l.data);
   if (log.length < 4) return "";
-  const iso = d => d.toISOString().slice(0, 10);
+  const iso = d => isoDiData(d);
   const oggi = Date.now();
   const c1 = iso(new Date(oggi - 28 * 86400000)), c2 = iso(new Date(oggi - 56 * 86400000));
   const rec = log.filter(l => l.data >= c1).map(l => l.velocita);

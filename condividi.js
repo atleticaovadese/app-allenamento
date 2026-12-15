@@ -33,17 +33,20 @@ function _shareStats(s, a) {
     if (!ex.length) return { chip: "PALESTRA", heroLabel: "SEDUTA", heroVal: "✓", heroUnit: "", stats: [dur, rpe].filter(Boolean), eserList: [], eserSel: "" };
     let sel = S.share.eser ? ex.find(x => x.nome === S.share.eser) : null;
     if (!sel) sel = ex.slice().sort((x, y) => (Number(y.peso) || 0) - (Number(x.peso) || 0))[0];
-    const hasPeso = sel.peso != null && sel.peso !== "";
-    const load = (sel.serie && sel.rep && hasPeso) ? sel.serie * sel.rep * Number(sel.peso) : null;
+    // peso DAVVERO usato (pesoFatto) se l'atleta l'ha segnato, altrimenti quello prescritto
+    const pesoV = (sel.pesoFatto != null && sel.pesoFatto !== "") ? sel.pesoFatto : sel.peso;
+    const hasPeso = pesoV != null && pesoV !== "" && !isNaN(Number(pesoV));
+    const nFatte = Array.isArray(sel.fatte) && sel.fatte.some(Boolean) ? sel.fatte.filter(Boolean).length : sel.serie;   // volume sulle serie FATTE
+    const load = (nFatte && sel.rep && hasPeso) ? nFatte * sel.rep * Number(pesoV) : null;
     const vbtF = (sel.vbt || []).filter(v => v != null).map(Number);
     const mediaMps = vbtF.length ? (vbtF.reduce((x, y) => x + y, 0) / vbtF.length).toFixed(2) : null;
     const showMps = !!(S.share.mps && mediaMps);
     const stats = [
-      (sel.serie && sel.rep) ? { v: sel.serie + "×" + sel.rep, l: "serie × rip" } : null,
+      (nFatte && sel.rep) ? { v: nFatte + "×" + (sel.repTxt || sel.rep), l: "serie × rip" } : null,
       load != null ? { v: Math.round(load).toLocaleString("it-IT"), l: "volume kg" } : null,
       showMps ? { v: mediaMps, l: "m/s media" } : rpe
     ].filter(Boolean);
-    return { chip: "PALESTRA", heroLabel: _shareEsc(sel.nome).toUpperCase(), heroVal: hasPeso ? String(sel.peso) : ((sel.serie && sel.rep) ? sel.serie + "×" + sel.rep : "✓"), heroUnit: hasPeso ? " kg" : "", stats, eserList: ex.map(x => x.nome), eserSel: sel.nome, hasVbt: !!vbtF.length, mediaMps };
+    return { chip: "PALESTRA", heroLabel: String(sel.nome).toUpperCase(), heroVal: hasPeso ? String(pesoV) : ((sel.serie && sel.rep) ? sel.serie + "×" + sel.rep : "✓"), heroUnit: hasPeso ? " kg" : "", stats, eserList: ex.map(x => x.nome), eserSel: sel.nome, hasVbt: !!vbtF.length, mediaMps };
   }
 
   // ---------- LANCI ----------
@@ -51,14 +54,17 @@ function _shareStats(s, a) {
   if (s.lanci) {
     let best = null, n = 0, attrezzo = "";
     el.forEach(e => { (e.misure || []).forEach(m => { if (m != null) { n++; if (best == null || m > best) best = m; } }); if (e.mezzo) attrezzo = e.mezzo + (e.kg ? " " + e.kg + "kg" : ""); });
-    return { chip: "THROW", heroLabel: "MIGLIOR LANCIO", heroVal: best != null ? best.toFixed(2) : "—", heroUnit: best != null ? " m" : "", stats: [n ? { v: String(n), l: "lanci" } : null, attrezzo ? { v: _shareEsc(attrezzo), l: "attrezzo" } : null, rpe].filter(Boolean) };
+    return { chip: "THROW", heroLabel: "MIGLIOR LANCIO", heroVal: best != null ? best.toFixed(2) : "—", heroUnit: best != null ? " m" : "", stats: [n ? { v: String(n), l: "lanci" } : null, attrezzo ? { v: attrezzo, l: "attrezzo" } : null, rpe].filter(Boolean) };
   }
 
   // ---------- PISTA / CAMPO: scegli cosa condividere (tutto o solo le ripetute spuntate) ----------
   const chip = g === "mezzo" ? "RUNNING" : "SPRINT";
   const items = [];
   el.forEach((e, i) => {
-    if (e.distanza && e.ripetute) items.push({ i, e, label: e.ripetute + " × " + e.distanza + " m" });
+    const dNum = Number(e.distanza);
+    if (e.salti || e.seg || e.fk || Array.isArray(e.misure)) return;
+    if (dNum > 0 && e.ripetute) items.push({ i, e, label: e.ripetute + " × " + dNum + " m" });
+    else if (Array.isArray(e.distanze) && e.distanze.length) items.push({ i, e, label: e.distanze.join("-") + " m", scala: true });   // scala 40-50-60: prima NaN
     else if (e.min) items.push({ i, e, label: (e.mezzo || "continuo") + " " + e.min + "′" });
   });
   const elItems = items.map(it => ({ v: String(it.i), l: it.label }));
@@ -69,24 +75,26 @@ function _shareStats(s, a) {
 
   // UN solo lavoro scelto → card "singola" (media grande + i singoli tempi)
   if (chosen.length === 1) {
-    const e = chosen[0].e, times = (e.tempi || []).filter(t => t != null).map(Number), vol = (e.ripetute || 0) * (e.distanza || 0);
+    const e = chosen[0].e, times = (e.tempi || []).filter(t => t != null).map(Number);
+    const vol = Array.isArray(e.distanze) && e.distanze.length ? e.distanze.reduce((s, x) => s + (Number(x) || 0), 0) : (Number(e.ripetute) || 0) * (Number(e.distanza) || 0);
     if (times.length) {
       const avg = times.reduce((x, y) => x + y, 0) / times.length, bt = Math.min(...times);
-      const repsLbl = e.ripetute + " × " + e.distanza + " M";
+      const repsLbl = chosen[0].label.toUpperCase();
       if (g === "mezzo") {
-        const pace = e.distanza ? _shareFmtPace(avg / e.distanza * 1000) : null, avgR = Math.round(avg);
+        const pace = (Number(e.distanza) > 0 && !chosen[0].scala) ? _shareFmtPace(avg / Number(e.distanza) * 1000) : null, avgR = Math.round(avg);
         return { chip, mode: "single", heroLabel: repsLbl, heroVal: _shareFmtSec(avgR).replace("s", ""), heroUnit: avgR < 60 ? "s" : "", stats: [pace ? { v: pace, l: "passo /km" } : null, { v: vol >= 1000 ? (vol / 1000).toFixed(1) + " km" : vol + " m", l: "volume" }, rpe].filter(Boolean), splits: times.map(t => _shareFmtSec(Math.round(Number(t)))), splitsTitle: "SINGOLI TEMPI", elItems, sels };
       }
       return { chip, mode: "single", heroLabel: repsLbl, heroVal: _shareFmtSec(avg).replace("s", ""), heroUnit: avg < 60 ? "s" : "", stats: [{ v: _shareFmtSec(bt), l: "miglior tempo" }, { v: vol + " m", l: "volume" }, rpe].filter(Boolean), splits: times.map(t => _shareFmtSec(Number(t))), splitsTitle: "SINGOLI TEMPI", elItems, sels };
     }
-    if (e.min) return { chip, mode: "single", heroLabel: _shareEsc(e.mezzo || "CONTINUO").toUpperCase(), heroVal: String(e.min), heroUnit: "′", stats: [dur, rpe].filter(Boolean), elItems, sels };
+    if (e.min) return { chip, mode: "single", heroLabel: String(e.mezzo || "CONTINUO").toUpperCase(), heroVal: String(e.min), heroUnit: "′", stats: [dur, rpe].filter(Boolean), elItems, sels };
   }
 
   // PIÙ lavori (o tutta la seduta) → card "breakdown": riepilogo + elenco dei lavori coi tempi
   let metri = 0, prove = 0, tempiAll = [];
   const breakdown = chosen.map(it => {
     const e = it.e;
-    if (e.distanza && e.ripetute) { metri += e.ripetute * e.distanza; prove += e.ripetute; }
+    if (Array.isArray(e.distanze) && e.distanze.length && !(Number(e.distanza) > 0)) { metri += e.distanze.reduce((s, x) => s + (Number(x) || 0), 0); prove += e.distanze.length; }
+    else if (Number(e.distanza) > 0 && e.ripetute) { metri += Number(e.ripetute) * Number(e.distanza); prove += Number(e.ripetute); }
     const tms = (e.tempi || []).filter(t => t != null).map(Number); tms.forEach(t => tempiAll.push(t));
     let times = [];
     if (tms.length) times = (g === "mezzo") ? tms.map(t => _shareFmtSec(Math.round(t))) : tms.map(t => t.toFixed(2));

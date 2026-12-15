@@ -13,7 +13,7 @@ function _wrapEsc(t) { return String(t == null ? "" : t).replace(/&/g, "&amp;").
 function _wrapT(sec) {   // tempo ripetuta: <60 → s.cc, altrimenti m'ss
   if (sec == null || isNaN(sec)) return "—"; sec = Number(sec);
   if (sec < 60) return (Math.round(sec * 100) / 100).toFixed(2) + "s";
-  const m = Math.floor(sec / 60), s = Math.round(sec - m * 60); return m + "'" + String(s).padStart(2, "0");
+  const tot = Math.round(sec), m = Math.floor(tot / 60), s = tot - m * 60; return m + "'" + String(s).padStart(2, "0");   // arrotondo PRIMA: 119.6 → 2'00 (prima "1'60")
 }
 function _wrapDaraIT(d) { return (typeof fmtDataAnno === "function") ? fmtDataAnno(d) : d; }
 // 1° settembre della stagione in corso (se oggi è prima di settembre → l'anno precedente)
@@ -96,7 +96,9 @@ const WRAP_LIVELLI = {
 function _wrapSesso(a) {
   if (wrapState.sesso) return wrapState.sesso;
   if (DEMO.atletaSesso && DEMO.atletaSesso[a.id]) { const s = String(DEMO.atletaSesso[a.id]).toUpperCase(); if (s === "M" || s === "F") return s; }   // sesso impostato dal coach
-  try { const g = (typeof gruppoDi === "function") ? gruppoDi(a) : "vel"; const prog = (typeof pistaDi === "function") ? pistaDi(g) : null; const prof = prog && prog.profilo; if (prof && /F/.test(prof)) return "F"; } catch (e) { }
+  // stessa regola del report (diario col ciclo, categoria "Allieve/Cadette…"). Prima si guardava il PROFILO del
+  // programma di gruppo: se il madre era tarato su un'atleta, TUTTI i ragazzi del gruppo diventavano "F".
+  if (typeof _waSesso === "function") { const s = String(_waSesso(a) || "").toUpperCase(); if (s === "M" || s === "F") return s; }
   return "M";
 }
 function _wrapCategoria(a) { return (a.scheda && a.scheda.anagrafica && a.scheda.anagrafica.categoria) || "—"; }
@@ -120,7 +122,9 @@ function _wrapRisBest(a, disc, evento) {
 function _wrapEvento(st) {
   const a = st.a, disc = st.gruppo;
   if (disc === "lanci") { const b = st.lanciBest[0]; if (!b) return null; return { disc, dir: "up", evento: (b.mezzo || "") + "|" + (b.kg != null ? b.kg : ""), label: (b.mezzo || "") + (b.kg ? " " + b.kg + "kg" : ""), risultato: Number(b.misura) }; }
-  let dist = parseInt(String(a.specialita || "").replace(/[^0-9]/g, ""), 10);
+  // PRIMO numero della specialità ("100/200" → 100; prima diventava 100200)
+  const mDist = String(a.specialita || "").match(/\d+/);
+  let dist = mDist ? parseInt(mDist[0], 10) : NaN;
   if (!(dist > 0) && st.ripVeloci[0]) dist = st.ripVeloci[0].dist;
   if (!(dist > 0)) return null;
   const r = _wrapRisBest(a, disc, String(dist));

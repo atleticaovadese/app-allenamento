@@ -236,6 +236,16 @@ function salvaRoutine() {
   const r = S.routineEdit, nome = (r.nome || "").trim();
   if (!nome) { alert("Dai un nome alla routine."); return; }
   if (!r.voci.length) { alert("Aggiungi almeno un esercizio."); return; }
+  // un'ALTRA routine con lo stesso nome verrebbe sovrascritta senza avviso: chiedo
+  const versoCore = r.tipo === "Core";
+  const stessaRoutine = r.orig === nome && !!r.origCore === versoCore;
+  const esiste = versoCore ? !!(DEMO.coreRoutine && DEMO.coreRoutine[nome]) : !!(DEMO.schede && DEMO.schede[nome]);
+  if (esiste && !stessaRoutine && !confirm(`Esiste già una routine chiamata «${nome}».\nSostituirla con questa?`)) return;
+  // cambio di Tipo tra Core e gli altri: la routine cambia "cassetto" → tolgo la vecchia copia (prima restava doppia)
+  if (r.orig && !!r.origCore !== versoCore) {
+    if (r.origCore) { if (DEMO.coreRoutine) delete DEMO.coreRoutine[r.orig]; }
+    else { delete DEMO.schede[r.orig]; if (DEMO.schedeTipo) delete DEMO.schedeTipo[r.orig]; }
+  }
   // ROUTINE DI CORE: va nello store delle routine core (DEMO.coreRoutine), con righe {es,serie,q,modo,rec}.
   // Preserva i parametri (serie/q/modo/rec) degli esercizi invariati (match per nome); i nuovi partono vuoti.
   if (r.tipo === "Core") {
@@ -250,7 +260,7 @@ function salvaRoutine() {
     return;
   }
   DEMO.schedeTipo = DEMO.schedeTipo || {};
-  if (r.orig && r.orig !== nome) { delete DEMO.schede[r.orig]; delete DEMO.schedeTipo[r.orig]; }  // rinominata
+  if (r.orig && !r.origCore && r.orig !== nome) { delete DEMO.schede[r.orig]; delete DEMO.schedeTipo[r.orig]; }  // rinominata
   DEMO.schede[nome] = ordinaVociRisc(r.voci, r.tipo || "Attivazione");   // salva già in ordine di categoria
   DEMO.schedeTipo[nome] = r.tipo || "Attivazione";   // tipo della routine (per il riscaldamento della pista)
   if (typeof salvaCustom === "function") salvaCustom();

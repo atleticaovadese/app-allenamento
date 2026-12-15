@@ -10,7 +10,7 @@ function sedutaDaId(id) { return DEMO.sedute.find(s => s.id === id) || (typeof s
 function _bozzaKey(s) { return "metis_bozza:" + (s.atletaId || (S.utente && S.utente.atletaId) || "") + ":" + s.id; }
 function _datiBozza(s) {
   return s.tipo === "pista"
-    ? { elementi: (s.elementi || []).map(e => ({ distanza: e.distanza, ripetute: e.ripetute, mezzo: e.mezzo, tempi: e.tempi, misure: e.misure, salti: !!e.salti, misureSalti: e.misureSalti, corsa: !!e.corsa, seg: !!e.seg, misureSeg: e.misureSeg, fk: !!e.fk, fkBlocchi: e.fkBlocchi, contenuto: e.contenuto || "", rpe: e.rpe, nonCompletato: !!e.nonCompletato, notaAtleta: e.notaAtleta || "" })) }
+    ? { elementi: (s.elementi || []).map(e => ({ distanza: e.distanza, ripetute: e.ripetute, mezzo: e.mezzo, kg: e.kg, lanci: e.lanci, tempi: e.tempi, misure: e.misure, salti: !!e.salti, misureSalti: e.misureSalti, corsa: !!e.corsa, seg: !!e.seg, misureSeg: e.misureSeg, fk: !!e.fk, fkBlocchi: e.fkBlocchi, contenuto: e.contenuto || "", rpe: e.rpe, nonCompletato: !!e.nonCompletato, notaAtleta: e.notaAtleta || "" })) }
     : { esercizi: (s.esercizi || []).map(x => ({ nome: x.nome, vbt: x.vbt, fatte: x.fatte, pesoFatto: x.pesoFatto, rpe: x.rpe, nonCompletato: !!x.nonCompletato, serieFatte: x.serieFatte, repFatte: x.repFatte, notaAtleta: x.notaAtleta || "" })) };
 }
 function salvaBozzaSeduta(s) {
@@ -33,16 +33,53 @@ function applicaBozza(s) {
   if (b.dPos != null) s.dPos = b.dPos;
   if (b.dNeg != null) s.dNeg = b.dNeg;
   if (b.notaPercorso) s.notaPercorso = b.notaPercorso;
-  const d = b.dati || {};
-  if (s.tipo === "pista" && d.elementi) {
-    const used = [];
+  _sovrapponiDati(s, b.dati || {});
+  return s;
+}
+
+// ---------- abbinamento dati salvati (bozza o seduta chiusa) → elementi del programma attuale ----------
+// Il coach può aggiungere/spostare righe DOPO che l'atleta ha fatto l'allenamento. Prima l'abbinamento
+// ripiegava subito sulla POSIZIONE: aggiungendo una riga in cima i tempi dei 60 m finivano sui 300 m (e
+// potevano creare PB finti). Ora: 1° giro per IDENTITÀ su tutti gli elementi, 2° giro per posizione solo
+// per quelli rimasti e solo se dello stesso tipo e compatibili (stessa distanza o stesso n° di ripetute).
+function _eqN(a, b) { const x = Number(a), y = Number(b); return (isNaN(x) && isNaN(y)) || x === y; }
+function _tipoEl(e) { return e.seg ? "seg" : e.fk ? "fk" : e.salti ? "salti" : Array.isArray(e.misure) ? "lanci" : e.corsa ? "corsa" : "pista"; }
+function _stessoEl(e, c) {
+  const t = _tipoEl(e);
+  if (t !== _tipoEl(c)) return false;
+  if (t === "seg" || t === "fk") return (c.contenuto || "") === (e.contenuto || "");
+  if (t === "lanci") return (c.mezzo || "") === (e.mezzo || "") && String(c.kg == null ? "" : c.kg) === String(e.kg == null ? "" : e.kg) && _eqN(c.lanci, e.lanci);
+  if (t === "salti") return (c.contenuto || "") === (e.contenuto || "") && _eqN(c.ripetute, e.ripetute);
+  return String(c.distanza) === String(e.distanza) && _eqN(c.ripetute, e.ripetute) && (c.mezzo || "") === (e.mezzo || "");
+}
+function _abbinaElementi(lista, salvati) {
+  const map = lista.map(() => null), used = [];
+  lista.forEach((e, i) => { const j = salvati.findIndex((c, k) => !used[k] && c && _stessoEl(e, c)); if (j >= 0) { used[j] = true; map[i] = salvati[j]; } });
+  lista.forEach((e, i) => {
+    const c = salvati[i];
+    if (map[i] || used[i] || !c || _tipoEl(c) !== _tipoEl(e)) return;
+    const t = _tipoEl(e);
+    const lenE = Number(e.ripetute) || Number(e.lanci) || (e.tempi || e.misure || []).length;
+    const lenC = (c.tempi || c.misure || c.misureSalti || []).length;
+    const ok = (t === "seg" || t === "fk") ? true
+      : (t === "lanci") ? ((c.mezzo || "") === (e.mezzo || "") || (lenC && lenE === lenC))
+        : (String(c.distanza) === String(e.distanza) || (lenC > 0 && lenE === lenC));
+    if (ok) { used[i] = true; map[i] = c; }
+  });
+  return map;
+}
+function _abbinaEsercizi(lista, salvati) {
+  const map = lista.map(() => null), used = [];
+  lista.forEach((x, i) => { const j = salvati.findIndex((c, k) => !used[k] && c && (c.nome || "") === (x.nome || "")); if (j >= 0) { used[j] = true; map[i] = salvati[j]; } });
+  lista.forEach((x, i) => { if (!map[i] && !used[i] && salvati[i]) { used[i] = true; map[i] = salvati[i]; } });
+  return map;
+}
+// copia i dati segnati dall'atleta (tempi, misure, VBT, peso, note…) sugli elementi abbinati
+function _sovrapponiDati(s, d) {
+  if (s.tipo === "pista" && Array.isArray(d.elementi)) {
+    const m = _abbinaElementi(s.elementi || [], d.elementi);
     (s.elementi || []).forEach((e, i) => {
-      let de = (e.seg || e.fk)
-        ? d.elementi.find((c, j) => !used[j] && (!!c.seg === !!e.seg && !!c.fk === !!e.fk) && (c.contenuto || "") === (e.contenuto || ""))
-        : d.elementi.find((c, j) => !used[j] && !c.seg && !c.fk && String(c.distanza) === String(e.distanza) && Number(c.ripetute) === Number(e.ripetute) && (c.mezzo || "") === (e.mezzo || ""));
-      if (!de && d.elementi[i] && !used[i]) de = d.elementi[i];
-      if (!de) return;
-      used[d.elementi.indexOf(de)] = true;
+      const de = m[i]; if (!de) return;
       if (de.tempi) e.tempi = de.tempi;
       if (de.misure) e.misure = de.misure;
       if (de.misureSeg) e.misureSeg = de.misureSeg;
@@ -51,13 +88,10 @@ function applicaBozza(s) {
       if (de.rpe != null) e.rpe = de.rpe;
       if (de.nonCompletato) { e.nonCompletato = true; e.notaAtleta = de.notaAtleta || ""; }
     });
-  } else if (s.esercizi && d.esercizi) {
-    const used = [];
-    (s.esercizi || []).forEach((x, i) => {
-      let dx = d.esercizi.find((c, j) => !used[j] && (c.nome || "") === (x.nome || ""));
-      if (!dx && d.esercizi[i] && !used[i]) dx = d.esercizi[i];
-      if (!dx) return;
-      used[d.esercizi.indexOf(dx)] = true;
+  } else if (s.esercizi && Array.isArray(d.esercizi)) {
+    const m = _abbinaEsercizi(s.esercizi, d.esercizi);
+    s.esercizi.forEach((x, i) => {
+      const dx = m[i]; if (!dx) return;
       if (dx.vbt) x.vbt = dx.vbt;
       if (dx.fatte) x.fatte = dx.fatte;
       if (dx.pesoFatto != null) x.pesoFatto = dx.pesoFatto;
@@ -65,15 +99,14 @@ function applicaBozza(s) {
       if (dx.nonCompletato) { x.nonCompletato = true; x.serieFatte = dx.serieFatte; x.repFatte = dx.repFatte; x.notaAtleta = dx.notaAtleta || ""; }
     });
   }
-  return s;
 }
 
 // ---------- riscaldamento (comune) ----------
 function bloccoRiscaldamento(s) {
   return `<div class="card">
     <p class="et">Riscaldamento</p>
-    ${s.riscaldamento.map(n => `<div class="riga tocca" onclick="apriScheda('${n}')">
-        <span>${n}</span><span class="freccia">›</span></div>`).join("")}
+    ${s.riscaldamento.map(n => `<div class="riga tocca" onclick="apriScheda('${escJ(n)}')">
+        <span>${escH(n)}</span><span class="freccia">›</span></div>`).join("")}
   </div>`;
 }
 function mostraFoglio(html) {
@@ -100,10 +133,10 @@ function chiudiScheda() { $("velo").classList.remove("on"); $("velo").innerHTML 
 function apriScheda(nome) {
   const voci = DEMO.schede[nome] || ["(protocollo da compilare)"];
   mostraFoglio(`
-    <div class="foglio-top"><h3>${nome}</h3>
+    <div class="foglio-top"><h3>${escH(nome)}</h3>
       <button class="chiudi" onclick="chiudiScheda()" aria-label="Chiudi">✕</button></div>
-    ${voci.map((v, i) => `<div class="riga tocca" onclick="apriEsercizioInfo('${nome}',${i})">
-        <span>${v}</span><span class="freccia">›</span></div>`).join("")}
+    ${voci.map((v, i) => `<div class="riga tocca" onclick="apriEsercizioInfo('${escJ(nome)}',${i})">
+        <span>${escH(v)}</span><span class="freccia">›</span></div>`).join("")}
     <p class="et" style="margin-top:12px">Tocca un esercizio se non ti ricordi com'è fatto.</p>`);
 }
 
@@ -114,17 +147,17 @@ function apriEsercizioInfo(prot, i) {
   const emb = lib && lib.v && typeof ytEmbed === "function" ? ytEmbed(lib.v) : "";
   mostraFoglio(`
     <div class="foglio-top">
-      <button class="chiudi" onclick="apriScheda('${prot}')" aria-label="Indietro">‹</button>
-      <h3 style="flex:1;text-align:center">${nome}</h3>
+      <button class="chiudi" onclick="apriScheda('${escJ(prot)}')" aria-label="Indietro">‹</button>
+      <h3 style="flex:1;text-align:center">${escH(nome)}</h3>
       <button class="chiudi" onclick="chiudiScheda()" aria-label="Chiudi">✕</button></div>
-    <p class="et" style="text-align:center;margin-bottom:10px">${voce}</p>
+    <p class="et" style="text-align:center;margin-bottom:10px">${escH(voce)}</p>
     ${lib && lib.cue ? `<p style="font-size:14px;line-height:1.6;margin-bottom:10px">${lib.cue}</p>` : ""}
     ${emb
-      ? `<div class="yt-wrap"><iframe src="${emb}" title="${nome}"
+      ? `<div class="yt-wrap"><iframe src="${emb}" title="${escH(nome)}"
            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
            allowfullscreen loading="lazy"></iframe></div>
          <a class="et" style="display:block;text-align:center;margin-top:8px;color:var(--blu)"
-            href="${lib.v}" target="_blank" rel="noopener">apri su YouTube ↗</a>`
+            href="${urlSicuro(lib.v)}" target="_blank" rel="noopener">apri su YouTube ↗</a>`
       : `<div class="video-vuoto"><span>▶</span></div>
          <p class="et" style="margin-top:12px">Video non ancora disponibile per questo esercizio.</p>`}`);
 }
@@ -133,15 +166,15 @@ function mostraSchedaEsercizio(nome) {
   const lib = typeof cercaLibreria === "function" ? cercaLibreria(nome) : null;
   const emb = lib && lib.v && typeof ytEmbed === "function" ? ytEmbed(lib.v) : "";
   mostraFoglio(`
-    <div class="foglio-top"><h3 style="flex:1;text-align:center">${nome}</h3>
+    <div class="foglio-top"><h3 style="flex:1;text-align:center">${escH(nome)}</h3>
       <button class="chiudi" onclick="chiudiScheda()" aria-label="Chiudi">✕</button></div>
     ${lib && lib.cue ? `<p style="font-size:14px;line-height:1.6;margin-bottom:10px">${lib.cue}</p>` : ""}
     ${emb
-      ? `<div class="yt-wrap"><iframe src="${emb}" title="${nome}"
+      ? `<div class="yt-wrap"><iframe src="${emb}" title="${escH(nome)}"
            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
            allowfullscreen loading="lazy"></iframe></div>
          <a class="et" style="display:block;text-align:center;margin-top:8px;color:var(--blu)"
-            href="${lib.v}" target="_blank" rel="noopener">apri su YouTube ↗</a>`
+            href="${urlSicuro(lib.v)}" target="_blank" rel="noopener">apri su YouTube ↗</a>`
       : `<div class="video-vuoto"><span>▶</span></div>
          <p class="et" style="margin-top:12px">Video non ancora disponibile per questo esercizio. Puoi cercarlo nella libreria (Sala).</p>`}`);
 }
@@ -458,7 +491,7 @@ function esercizioChiuso(s, x) {
   const nMs = (x.vbt || []).filter(v => v !== null).length;
   const finito = x.serie > 0 && fatte === x.serie;
   const vol = volumeKg(x);
-  const presc = `${x.serie} × ${x.rep}${x.peso ? " · " + x.peso + " kg" : ""}${x.tut ? " · TUT " + x.tut : ""}${vol ? " · vol " + vol + " kg" : ""}`;
+  const presc = `${x.serie} × ${escH(x.repTxt || x.rep)}${x.peso ? " · " + x.peso + " kg" : ""}${x.tut ? " · TUT " + x.tut : ""}${vol ? " · vol " + vol + " kg" : ""}`;
   let cls = "", stato = "";
   if (finito && x.vbtTarget && nMs > 0) {
     const m = media(x.vbt);
@@ -499,7 +532,7 @@ function esercizioAperto(s, x) {
   return `<div class="card aperto">
     <div style="display:flex;justify-content:space-between;align-items:baseline">
       <h3>${x.nome}</h3>
-      <span class="et" style="margin:0">${x.serie} × ${x.rep}${x.percentuale ? " · " + x.percentuale + "%" : ""}</span>
+      <span class="et" style="margin:0">${x.serie} × ${escH(x.repTxt || x.rep)}${x.percentuale ? " · " + x.percentuale + "%" : ""}</span>
     </div>
     <p class="et" style="margin:4px 0 8px">
       ${x.peso ? x.peso + " kg" : "corpo libero"}${x.tut ? " · TUT " + x.tut : ""}${x.recuperoSec ? " · rec " + fmtRec(x.recuperoSec) : ""}${x.vbtTarget ? " · vel. " + x.vbtTarget.toFixed(2) + " m/s" : ""}${volumeKg(x) ? " · vol " + volumeKg(x) + " kg" : ""}
@@ -757,33 +790,52 @@ async function chiudiSeduta(sid) {
   const aid = s.atletaId || (S.utente && S.utente.atletaId) || (DEMO.atleti[0] && DEMO.atleti[0].id);
   if (typeof atletaBloccato === "function" && atletaBloccato(aid)) { alert("🔒 Scheda dimostrativa in sola lettura: l'allenamento non viene salvato."); return; }
   if (s.durata === null || s.rpe === null) { alert("Scrivi durata e RPE prima di chiudere."); return; }
+  if (!(s.rpe >= 1 && s.rpe <= 10)) { alert("L'RPE va da 1 a 10."); return; }
+  if (!(s.durata > 0 && s.durata <= 600)) { alert("Controlla la durata: va scritta in minuti (es. 90)."); return; }
+  // seduta GIÀ chiusa che l'atleta riapre e corregge: i registri in memoria li ha già → non duplicarli
+  // (il salvataggio sul DB invece si rifà, così le correzioni arrivano al coach)
+  const giaChiusa = !!s.chiusa;
   // palestra: registra la seduta (Serie/Rep/Peso/Volume/RPE/VBT) → Monitoraggio VBT + Andamento Palestra
-  if (s.tipo === "palestra" && typeof registraVbt === "function") {
+  if (!giaChiusa && s.tipo === "palestra" && typeof registraVbt === "function") {
     (s.esercizi || []).forEach(x => {
       const fatte = x.vbt.filter(v => v !== null);
       const vbtMedia = fatte.length ? media(x.vbt) : null;
-      const pw = (x.pesoFatto != null ? x.pesoFatto : x.peso);   // peso reale usato se segnato
+      const pw = (x.pesoFatto != null && x.pesoFatto !== "" ? Number(x.pesoFatto) : x.peso);   // peso reale usato se segnato
+      // serie FATTE (spuntate): se l'atleta ne ha spuntata almeno una, il volume conta solo quelle (prima: tutte le prescritte)
+      const nS = Array.isArray(x.fatte) && x.fatte.some(Boolean) ? x.fatte.filter(Boolean).length : x.serie;
+      if (!(nS > 0) && !fatte.length && !(x.pesoFatto != null && x.pesoFatto !== "")) return;   // esercizio non fatto per niente: non lo registro
       registraVbt(aid, x.nome, pw || null, vbtMedia, x.vbtTarget || null,
-        { serie: x.serie != null ? x.serie : null, rep: x.rep != null ? x.rep : null, volume: (pw && x.serie && x.rep) ? x.serie * x.rep * pw : null, rpe: s.rpe });
+        { serie: nS != null ? nS : null, rep: x.rep != null ? x.rep : null, volume: (pw && nS && x.rep) ? nS * x.rep * pw : null, rpe: s.rpe });
     });
   }
   // lanci: registra mezzo / attrezzo / n. lanci / miglior misura → registro lanci
-  if (s.lanci && typeof registraLancio === "function") {
+  if (!giaChiusa && s.lanci && typeof registraLancio === "function") {
     (s.elementi || []).filter(e => !e.corsa).forEach(e => {   // le righe di CORSA dei lanciatori non sono lanci
       const fatte = (e.misure || []).filter(v => v !== null);
       registraLancio(aid, e.mezzo, e.kg, e.tipo, e.lanci, fatte.length ? Math.max(...fatte) : null);
     });
   }
   // pista: registra Tempo (media eseguita) / Volume (m) / Vel per distanza → Andamento Pista
-  if (s.tipo === "pista" && typeof registraPista === "function") {
+  if (!giaChiusa && s.tipo === "pista" && typeof registraPista === "function") {
     (s.elementi || []).forEach(e => {
-      const fatti = (e.tempi || []).filter(v => v !== null);
-      if (!fatti.length) return;
-      const tmedio = fatti.reduce((a, b) => a + b, 0) / fatti.length;
-      registraPista(aid, e.distanza, tmedio, e.ripetute * e.distanza, tmedio ? e.distanza / tmedio : null);
-      // miglior tempo della seduta su questa distanza → aggiorna PB in allenamento.
-      // NON per il mezzofondo: le ripetute si corrono a ritmo prescritto (non al massimo) → eviterei falsi PB.
-      if (!s.mezzo && typeof aggiornaPbAllenamento === "function") aggiornaPbAllenamento(aid, e.distanza + " m", Math.min(...fatti));
+      if (e.salti || e.seg || e.fk || Array.isArray(e.misure)) return;   // salti / corsa a tratti / fartlek / lanci: non sono tempi su una distanza
+      // tempi raggruppati per DISTANZA: nelle scale (40-50-60) ogni ripetuta ha la sua distanza.
+      // Prima la scala finiva nel PB come "40-50-60 m" e le distanze scritte a testo come "NaN m".
+      const perDist = {};
+      (e.tempi || []).forEach((t, i) => {
+        if (t == null || !(Number(t) > 0)) return;
+        const d = Number(Array.isArray(e.distanze) && e.distanze[i] != null ? e.distanze[i] : e.distanza);
+        if (!(d > 0)) return;
+        (perDist[d] = perDist[d] || []).push(Number(t));
+      });
+      Object.keys(perDist).forEach(dk => {
+        const d = Number(dk), fatti = perDist[dk];
+        const tmedio = fatti.reduce((a, b) => a + b, 0) / fatti.length;
+        registraPista(aid, d, tmedio, fatti.length * d, tmedio ? d / tmedio : null);
+        // miglior tempo della seduta su questa distanza → aggiorna PB in allenamento.
+        // NON per il mezzofondo: le ripetute si corrono a ritmo prescritto (non al massimo) → eviterei falsi PB.
+        if (!s.mezzo && typeof aggiornaPbAllenamento === "function") aggiornaPbAllenamento(aid, d + " m", Math.min(...fatti), s.dataISO);
+      });
     });
   }
   s.chiusa = true; s.daConfermare = false;
@@ -865,7 +917,9 @@ function _notaExtraGiorno(s) {
     <p class="et" style="margin:4px 0 0">${righe}</p></div>`;
 }
 function segnalaInfortunioSeduta() {
-  const aid = (S.utente && S.utente.atletaId) || (DEMO.atleti[0] && DEMO.atleti[0].id) || "";
+  // l'atleta della seduta APERTA (il coach che guarda la seduta di X segnala per X, non per il primo della lista)
+  const sOpen = (S.seduta && typeof sedutaDaId === "function") ? sedutaDaId(S.seduta) : null;
+  const aid = (sOpen && sOpen.atletaId && sOpen.atletaId !== "x" ? sOpen.atletaId : "") || (S.utente && S.utente.atletaId) || (DEMO.atleti[0] && DEMO.atleti[0].id) || "";
   if (typeof apriInfortunio === "function") apriInfortunio(aid, "seduta");
 }
 function tornaIndietro() { T.id = null; S.seduta = null; if (typeof _applicaAggiornamentoSeInSospeso === "function") _applicaAggiornamentoSeInSospeso(); disegna(); }   // esce dalla seduta ma il recupero continua (galleggiante) finché non scade/stop

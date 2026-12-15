@@ -184,14 +184,16 @@ function pesoRifAtleta(atleta, r, dataISO) {
 // numero secco: ≤10 = minuti (es. 1 → 60 s), >10 = secondi (es. 90 → 90 s).
 function _parseRecSec(rec) {
   if (rec == null) return null;
-  const s = String(rec).trim().toLowerCase().replace(",", ".");
+  // normalizzo i simboli: '' (due apostrofi) / ” / “ / ″ = SECONDI · ’ ‘ ′ = MINUTI (tastiera iPhone = virgolette curve)
+  // prima "90''" veniva letto come 90 MINUTI e "1’30" come 60 s.
+  const s = String(rec).trim().toLowerCase().replace(",", ".").replace(/''/g, '"').replace(/[”“″]/g, '"').replace(/[’‘′]/g, "'");
   if (!s) return null;
-  const mm = s.match(/^(\d+(?:\.\d+)?)\s*['′:]\s*(\d{1,2})?/);   // 2'  1'30  1:30
+  const mm = s.match(/^(\d+(?:\.\d+)?)\s*[':]\s*(\d{1,2})?/);   // 2'  1'30  1:30
   if (mm) return Math.round((parseFloat(mm[1]) || 0) * 60 + (mm[2] ? parseInt(mm[2], 10) : 0));
   const n = parseFloat(s);
   if (isNaN(n)) return null;
   if (s.indexOf("m") >= 0) return Math.round(n * 60);                                   // 2 min / 2m
-  if (s.indexOf('"') >= 0 || s.indexOf("″") >= 0 || s.indexOf("s") >= 0) return Math.round(n);  // 90" / 90s / 45 sec
+  if (s.indexOf('"') >= 0 || s.indexOf("s") >= 0) return Math.round(n);  // 90" / 90s / 45 sec
   return Math.round(n <= 10 ? n * 60 : n);                                              // numero secco
 }
 // peso PRESCRITTO nella prima settimana (settimana 0) dello stesso giorno, per lo stesso esercizio:
@@ -226,8 +228,11 @@ function generaSedutaPal(g, giornoNum, settIdx, dataISO, meso, atleta) {
   if (!righe.length) return null;
   const aid = (atleta && atleta.id) || "x";
   const winStart = meso && meso.inizio ? meso.inizio : null;   // inizio mesociclo → carry-forward SOLO dentro il meso
+  // serie/rep scritte come intervallo ("3-4", "8-10") o con testo: prendo il primo numero per i calcoli
+  // e tengo il testo originale per mostrarlo (prima diventavano 0 → "3 × 0" e niente serie da spuntare)
+  const _num = v => { const n = Number(v); if (n > 0) return n; const m = String(v == null ? "" : v).match(/\d+(?:[.,]\d+)?/); return m ? Number(m[0].replace(",", ".")) : 0; };
   const esercizi = righe.map((r, i) => {
-    const serie = Number(r.serie) || 0;
+    const serie = Math.round(_num(r.serie));
     let peso = (atleta && typeof palPesoAtleta === "function") ? palPesoAtleta(atleta, r)
       : (typeof palPeso === "function" ? palPeso(r) : null);
     // se il coach non ha impostato un peso (né %/massimale né manuale): riprendi l'ultimo peso —
@@ -242,7 +247,8 @@ function generaSedutaPal(g, giornoNum, settIdx, dataISO, meso, atleta) {
       if (p != null) peso = p;
     }
     const recSec = _parseRecSec(r.rec);
-    return { id: "x" + i, nome: r.esercizio, serie, rep: Number(r.rep) || 0, percentuale: (parseFloat(String(r.perc).replace(",", ".")) || null), peso, tut: r.tut || "", vbtTarget: r.vbt ? Number(r.vbt) : null, recuperoSec: recSec, ss: r.ss || "", pesoFatto: null, vbt: Array(serie).fill(null), fatte: Array(serie).fill(false) };
+    const repTxt = (r.rep != null && String(r.rep).trim() && !(Number(r.rep) > 0)) ? String(r.rep).trim() : "";
+    return { id: "x" + i, nome: r.esercizio, serie, rep: _num(r.rep), repTxt, percentuale: (parseFloat(String(r.perc).replace(",", ".")) || null), peso, tut: r.tut || "", vbtTarget: r.vbt ? Number(r.vbt) : null, recuperoSec: recSec, ss: r.ss || "", pesoFatto: null, vbt: Array(serie).fill(null), fatte: Array(serie).fill(false) };
   });
   return _cacheSeduta({
     id: "gen-l-" + aid + "-" + dataISO + "-g" + giornoNum, tipo: "palestra", giorno: giornoNum, quando: "", data: dataLunga(dataISO), dataISO: dataISO, atletaId: aid,
@@ -319,6 +325,8 @@ function _progPal(atleta) {
 function _dataItBreve(iso) { return iso ? iso.split("-").reverse().join("/") : ""; }   // "2026-10-19" → "19/10/2026"
 function estendiMesoAiPersonali(tipo) {
   if (S.progAtleta) return;   // vale solo editando il MADRE (non il programma di un singolo atleta)
+  // con modifiche NON salvate si copierebbe la bozza agli atleti mentre il madre resta quello vecchio
+  if (typeof _bozzaModificata === "function" && _bozzaModificata(tipo)) { alert("Hai modifiche non salvate in questo programma.\nPremi prima «💾 Salva programma», poi estendi il mesociclo."); return; }
   const pal = tipo === "palestra";
   const prog = pal ? palestraInit() : pistaInit();
   const mi = pal ? S.palMeso : S.pistaMeso;
@@ -512,13 +520,20 @@ function seduteDelGiorno(dataISO, clamp, atleta) {
   atleta = atleta || (typeof atletaCorrente === "function" ? atletaCorrente() : null);
   // MODIFICA "una tantum" del coach per questo atleta e questa data → sostituisce la giornata
   const modOk = atleta ? _modApprovataDi(atleta.id, dataISO) : null;
-  if (modOk) { const sm = _sedutaDaMod(atleta, dataISO, modOk); return sm ? [_applicaSvolta(sm)] : []; }
+  let sm = null;
+  if (modOk) {
+    sm = _sedutaDaMod(atleta, dataISO, modOk);
+    if (!modOk.orig) return sm ? [_applicaSvolta(sm)] : [];   // modifiche vecchie (senza tipo d'origine): come prima
+  }
   const wd = GG_ISO[wdIdx(dataISO)], out = [];
   const progP = _progPista(atleta), progL = _progPal(atleta);
   const pa = mesoAttivo(progP, dataISO, clamp);
   if (pa) (pa.m.giorni || []).forEach((g, gi) => { if (giornoSettEff(atleta, "pista", gi, g, pa.settIdx) === wd) { const s = generaSedutaPista(g, gi + 1, pa.settIdx, dataISO, pa.m, atleta, progP); if (s) out.push(_applicaSvolta(s)); } });
   const pl = mesoAttivo(progL, dataISO, clamp);
   if (pl) (pl.m.giorni || []).forEach((g, gi) => { if (giornoSettEff(atleta, "palestra", gi, g, pl.settIdx) === wd) { const s = generaSedutaPal(g, gi + 1, pl.settIdx, dataISO, pl.m, atleta); if (s) out.push(_applicaSvolta(s)); } });
+  // "Modifica solo oggi": sostituisce SOLO la seduta del tipo modificato (pista o palestra). Prima sostituiva
+  // tutta la giornata → modificando la pista spariva la palestra dello stesso giorno.
+  if (modOk) { const altri = out.filter(s => s.tipo !== modOk.orig); return sm ? [_applicaSvolta(sm)].concat(altri) : altri; }
   return out;
 }
 // ── Modifiche seduta "una tantum" (per singola data), fatte dal COACH — solo quel giorno ──
@@ -608,48 +623,29 @@ function _applicaCrono(s) {
 function _applicaSvolta(s) {
   if (!s || s.chiusa) return s;                 // già chiusa in questa sessione (edit live): non toccare
   const sv = _svoltaDi(s);
-  if (!sv && typeof _applicaCrono === "function") _applicaCrono(s);   // base: tempi dal cronometro (da confermare)
-  if (typeof applicaBozza === "function") applicaBozza(s);   // poi la bozza locale (modifiche in corso) ha la precedenza
-  if (!sv) return s;
+  if (!sv) {
+    if (typeof _applicaCrono === "function") _applicaCrono(s);   // base: tempi dal cronometro (da confermare)
+    if (typeof applicaBozza === "function") applicaBozza(s);     // poi la bozza locale (modifiche in corso) ha la precedenza
+    return s;
+  }
+  // seduta GIÀ salvata: vale quella. Una bozza locale rimasta (altro dispositivo, o di prima del salvataggio)
+  // NON va più mescolata ai dati salvati: la scarto.
+  if (typeof _rimuoviBozza === "function") _rimuoviBozza(s);
+  s._bozzaApplicata = true;
   s.chiusa = true;
   if (sv.durata_min != null) s.durata = sv.durata_min;
   if (sv.rpe != null) s.rpe = sv.rpe;
   s.fastidi = !!sv.fastidi;
   const d = sv.dati || {};
   if (d.notaSessione) s.notaSessione = d.notaSessione;   // sensazioni dell'atleta su quella seduta
-  // overlay per IDENTITÀ (non solo per indice): se il coach riordina/aggiunge righe dopo la chiusura,
-  // i dati salvati restano sull'elemento giusto. Ripiego sull'indice se non trovo un match.
-  if (s.tipo === "pista" && d.elementi) {
-    const used = [];
-    (s.elementi || []).forEach((e, i) => {
-      let de = (e.seg || e.fk)
-        ? d.elementi.find((c, j) => !used[j] && (!!c.seg === !!e.seg && !!c.fk === !!e.fk) && (c.contenuto || "") === (e.contenuto || ""))
-        : d.elementi.find((c, j) => !used[j] && !c.seg && !c.fk && String(c.distanza) === String(e.distanza) && Number(c.ripetute) === Number(e.ripetute) && (c.mezzo || "") === (e.mezzo || ""));
-      if (!de && d.elementi[i] && !used[i]) de = d.elementi[i];
-      if (!de) return;
-      used[d.elementi.indexOf(de)] = true;
-      if (de.tempi) e.tempi = de.tempi;
-      if (de.misure) e.misure = de.misure;
-      if (de.misureSeg) e.misureSeg = de.misureSeg;
-      if (de.misureSalti) e.misureSalti = de.misureSalti;
-      if (de.fkBlocchi) e.fkBlocchi = de.fkBlocchi;
-      if (de.rpe != null) e.rpe = de.rpe;
-      if (de.nonCompletato) { e.nonCompletato = true; e.notaAtleta = de.notaAtleta || ""; }
-    });
-  } else if (s.esercizi && d.esercizi) {
-    const used = [];
-    (s.esercizi || []).forEach((x, i) => {
-      let dx = d.esercizi.find((c, j) => !used[j] && (c.nome || "") === (x.nome || ""));
-      if (!dx && d.esercizi[i] && !used[i]) dx = d.esercizi[i];
-      if (!dx) return;
-      used[d.esercizi.indexOf(dx)] = true;
-      if (dx.vbt) x.vbt = dx.vbt;
-      if (dx.fatte) x.fatte = dx.fatte;
-      if (dx.pesoFatto != null) x.pesoFatto = dx.pesoFatto;
-      if (dx.rpe != null) x.rpe = dx.rpe;
-      if (dx.nonCompletato) { x.nonCompletato = true; x.serieFatte = dx.serieFatte; x.repFatte = dx.repFatte; x.notaAtleta = dx.notaAtleta || ""; }
-    });
-  }
+  // campi della seduta di corsa/bici/trail: vanno ripristinati, altrimenti riaprendo e richiudendo si perdevano
+  if (d.fcReale) s.fcReale = d.fcReale;
+  if (d.superficie) s.superficie = d.superficie;
+  if (d.dPos != null) s.dPos = d.dPos;
+  if (d.dNeg != null) s.dNeg = d.dNeg;
+  if (d.notaPercorso) s.notaPercorso = d.notaPercorso;
+  // dati dell'atleta sugli elementi giusti (per identità, poi posizione solo se compatibile)
+  if (typeof _sovrapponiDati === "function") _sovrapponiDati(s, d);
   return s;
 }
 
@@ -683,8 +679,16 @@ function posizioneProgramma() {
 
 // riepilogo breve di una seduta generata
 function riepilogoSeduta(s) {
-  if (s.tipo === "pista") return (s.elementi || []).map(e =>
-    e.soloTesto ? (e.contenuto || "lavoro") : e.min != null ? `${e.min}′ ${e.mezzo || "continuo"}` : e.lanci != null ? `${e.mezzo || "lanci"}${e.lanci ? " ×" + e.lanci : ""}` : `${e.ripetute}×${e.distanza} m`).join(" · ");
+  if (s.tipo === "pista") return (s.elementi || []).map(e => {
+    if (e.soloTesto) return e.contenuto || "lavoro";
+    if (e.min != null) return `${e.min}′ ${e.mezzo || "continuo"}`;
+    if (e.lanci != null || Array.isArray(e.misure)) return `${e.mezzo || "lanci"}${e.lanci ? " ×" + e.lanci : ""}`;
+    if (e.salti) return `${e.contenuto || "salti"}${e.ripetute ? " ×" + e.ripetute : ""}`;   // prima: "6×0 m"
+    if (e.seg || e.fk) return e.contenuto || (e.fk ? "fartlek" : "corsa a tratti");
+    const d = (Number(e.distanza) > 0) ? e.distanza : (Array.isArray(e.distanze) ? e.distanze.join("-") : "");
+    if (!d) return e.contenuto || (e.ripetute ? e.ripetute + " rip." : "lavoro");
+    return /-/.test(String(d)) ? `${d} m` : `${e.ripetute ? e.ripetute + "×" : ""}${d} m`;
+  }).join(" · ");
   return (s.esercizi || []).slice(0, 3).map(e => e.nome).join(" · ") + ((s.esercizi || []).length > 3 ? "…" : "");
 }
 

@@ -14,6 +14,8 @@ function ytEmbed(u) {
 // Foglio esercizio: muscoli + cue + video che si apre DENTRO l'app (embed) + link a YouTube.
 function apriVideo(nome, url, muscoli, cue, fonte) {
   const emb = ytEmbed(url);
+  url = (typeof urlSicuro === "function") ? (urlSicuro(url) === "#" ? "" : urlSicuro(url)) : url;   // solo link http(s)
+  if (typeof escH === "function") nome = escH(nome);
   mostraFoglio(`
     <div class="foglio-top"><h3>${nome}</h3>
       <button class="chiudi" onclick="chiudiScheda()" aria-label="Chiudi">✕</button></div>

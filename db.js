@@ -3,8 +3,36 @@
 // così tutte le viste restano uguali. Le parti non ancora nel DB (sedute,
 // programma, monitoraggio calcolato) restano per ora sui dati demo.
 
+// ---------- PROTEZIONE XSS al confine col database (v3.40) ----------
+// Tutto il TESTO che arriva dal database (nomi, note, diario, esercizi, programmi…) viene "neutralizzato"
+// PRIMA di entrare nell'app: < > " diventano ‹ › ” e le entità HTML (&#…; &nome;) vengono spezzate.
+// Così un testo scritto apposta con codice HTML non può MAI eseguirsi nel browser di un altro utente
+// (es. un atleta che si rinomina con del codice → girerebbe nella sessione del coach), ovunque venga mostrato.
+// Gli apostrofi restano intatti (servono: "dell'anca", 2'30).
+function _neutralizza(s) {
+  if (s.indexOf("<") < 0 && s.indexOf(">") < 0 && s.indexOf('"') < 0 && s.indexOf("&") < 0) return s;
+  return s.replace(/</g, "‹").replace(/>/g, "›").replace(/"/g, "”").replace(/&(?=#|[a-zA-Z][a-zA-Z0-9]{1,30};)/g, "＆");
+}
+function _neutralizzaJSON(x) {
+  if (typeof x === "string") return _neutralizza(x);
+  if (Array.isArray(x)) { for (let i = 0; i < x.length; i++) x[i] = _neutralizzaJSON(x[i]); return x; }
+  if (x && typeof x === "object") { const o = {}; Object.keys(x).forEach(k => { o[_neutralizza(k)] = _neutralizzaJSON(x[k]); }); return o; }
+  return x;
+}
+async function _fetchSicuro(input, init) {
+  const res = await fetch(input, init);
+  try {
+    const url = typeof input === "string" ? input : ((input && input.url) || String(input || ""));
+    if (!/\/rest\/v1\//.test(url) || res.status === 204 || (init && init.method === "HEAD")) return res;   // solo i DATI (non login/storage)
+    if (!/json/i.test(res.headers.get("content-type") || "")) return res;
+    const txt = await res.text();
+    let out = txt;
+    if (/[<>&]|\\"/.test(txt)) { try { out = JSON.stringify(_neutralizzaJSON(JSON.parse(txt))); } catch (e) { out = txt; } }
+    return new Response(out, { status: res.status, statusText: res.statusText, headers: res.headers });
+  } catch (e) { return res; }
+}
 const sb = (typeof supabase !== "undefined" && typeof SUPA !== "undefined")
-  ? supabase.createClient(SUPA.url, SUPA.anon)
+  ? supabase.createClient(SUPA.url, SUPA.anon, { global: { fetch: _fetchSicuro } })
   : null;
 
 // Nessun dato demo agganciato per nome: gli atleti veri partono PULITI (mon/diario/presenze
@@ -79,7 +107,8 @@ async function registraAtleta(email, password) {
   }
 }
 
-async function disconnetti() { if (sb) { try { await sb.auth.signOut(); } catch (e) {} } }
+// "Esci" chiude la sessione SOLO su questo dispositivo (prima scollegava anche tutti gli altri telefoni/PC)
+async function disconnetti() { if (sb) { try { await sb.auth.signOut({ scope: "local" }); } catch (e) {} } }
 
 // ---------- notifiche push (per chi ha l'app installata sulla Home) ----------
 const VAPID_PUBLIC = "BJgukqxPXOOHCJDNCAT9AxhQm-p91fMRBIihfclm968x5G7tunphB5-RVkJp656tPlDuBleV786YiW46i4YPhOg";
@@ -186,21 +215,38 @@ if (sb && sb.auth && typeof sb.auth.onAuthStateChange === "function") {
 // ---------- caricamento dati veri nel DEMO ----------
 async function caricaDati() {
   if (!sb) return;
+  // prima di rileggere tutto, scrivo le modifiche del coach ancora in sospeso (altrimenti il ricaricamento le perderebbe)
+  if (typeof flushDatiDB === "function") { try { await flushDatiDB(); } catch (e) { } }
   const { data: ures } = await sb.auth.getUser();
   const user = ures && ures.user;
   if (!user) return;
+  const utentePrima = (typeof S !== "undefined") ? S.utente : null;
 
   // profilo dell'utente
-  const { data: prof } = await sb.from("profilo").select("ruolo,societa_id,nome,super_admin").eq("id", user.id).single();
+  const { data: prof, error: eProf } = await sb.from("profilo").select("ruolo,societa_id,nome,super_admin").eq("id", user.id).maybeSingle();
+  // errore di rete/server (timeout, 5xx…): NON è un accesso revocato → non buttare fuori l'utente, resta com'era
+  if (eProf) { S.utente = utentePrima; S.erroreCarico = true; return; }
   // nessun profilo = accesso revocato (atleta eliminato) o mai collegato → NON entrare, mostra avviso
-  if (!prof) { try { await sb.auth.signOut(); } catch (e) { } if (typeof S !== "undefined") { S.utente = null; S.accessoNegato = true; } return; }
+  if (!prof) { try { await sb.auth.signOut({ scope: "local" }); } catch (e) { } if (typeof S !== "undefined") { S.utente = null; S.accessoNegato = true; } return; }
+  // dati locali di un'ALTRA società (stesso browser, account diverso): li butto e riparto pulito
+  try {
+    const socLoc = localStorage.getItem("metis_custom_soc");
+    if (socLoc && socLoc !== prof.societa_id) {
+      localStorage.removeItem(CHIAVE_SALVATAGGIO); localStorage.setItem("metis_custom_soc", prof.societa_id);
+      location.reload(); return;
+    }
+    if (!socLoc) localStorage.setItem("metis_custom_soc", prof.societa_id);
+  } catch (e) { }
   S.utente = { id: user.id, ruolo: prof.ruolo, nome: prof.nome, societaId: prof.societa_id, societaMadre: prof.societa_id, email: user.email, superAdmin: !!prof.super_admin };
   S.curiosando = null;   // all'avvio non sto curiosando nessun'altra società
+  S.erroreCarico = false;
 
   // atleti + schede
-  const { data: atl } = await sb.from("atleta")
+  const { data: atl, error: eAtl } = await sb.from("atleta")
     .select("id,nome,disciplina,specialita,email,profilo_id,bloccato,sospeso,categoria,data_nascita,gamba_stacco,altezza_cm,peso_kg,pb(id,distanza,tempo,data,stagione,obiettivo,origine,vento),massimale(id,esercizio,kg,data,note),test(id,nome,valore,unita,data)")
     .order("creato_il");
+  // errore temporaneo: non sostituisco la squadra con una lista vuota e non tratto l'atleta come "rimosso"
+  if (eAtl) { S.utente = utentePrima; S.erroreCarico = true; return; }
 
   const nuoviMon = {}, nuoviDiari = {}, nuovaDaFare = {};
   DEMO.atleti = (atl || []).map(a => {
@@ -220,7 +266,7 @@ async function caricaDati() {
     nuoviDiari[a.id] = _DIARI_DEMO[a.nome] || diarioDefault();
     if (_DAFARE_DEMO[a.nome]) nuovaDaFare[a.id] = _DAFARE_DEMO[a.nome];
     return {
-      id: a.id, nome: a.nome, disciplina: a.disciplina, specialita: a.specialita,
+      id: a.id, nome: a.nome, disciplina: a.disciplina, specialita: a.specialita || "",   /* null dal DB → "" (prima si leggeva "null") */
       email: a.email || "", haAccesso: !!a.profilo_id, bloccato: !!a.bloccato, sospeso: !!a.sospeso, dataNascita: a.data_nascita || "",
       presenzeMese: pres.mese, presenzeStagione: pres.stag,
       test: salti.slice(0, 3).map(([n, v, u]) => [n, v + " " + u, ""]),
@@ -254,6 +300,11 @@ async function caricaDati() {
   if (typeof prevState !== "undefined" && _oldToName[prevState.atletaRif] && _idByNome[_oldToName[prevState.atletaRif]]) {
     prevState.atletaRif = _idByNome[_oldToName[prevState.atletaRif]];
   }
+  // nelle società senza l'atleta d'esempio restava "at1" (atleta inesistente): i test salvati finivano orfani.
+  // Se l'atleta preselezionato non esiste, si parte da "nessuno" (va scelto).
+  const _esiste = id => DEMO.atleti.some(a => a.id === id);
+  if (typeof djState !== "undefined" && djState.atletaRif && !_esiste(djState.atletaRif)) djState.atletaRif = "";
+  if (typeof prevState !== "undefined" && prevState.atletaRif && !_esiste(prevState.atletaRif)) prevState.atletaRif = "";
   // sessioni di test complete salvate (snapshot): aggancia al vero uuid
   DEMO.testSessioni = (DEMO.testSessioni || []).map(s => {
     const nm = _oldToName[s.atletaId];
@@ -269,12 +320,12 @@ async function caricaDati() {
     const mio = (atl || []).find(a => a.profilo_id === user.id);
     if (!mio) {
       // nessuna scheda atleta collegata (rimosso dall'allenatore): NON mostrare i dati di un altro atleta
-      try { await sb.auth.signOut(); } catch (e) { }
+      try { await sb.auth.signOut({ scope: "local" }); } catch (e) { }
       S.utente = null; S.accessoNegato = true; return;
     }
     if (mio.sospeso) {
       // accesso SOSPESO dall'allenatore: scheda e dati restano, ma non entra finché non lo riattiva
-      try { await sb.auth.signOut(); } catch (e) { }
+      try { await sb.auth.signOut({ scope: "local" }); } catch (e) { }
       S.utente = null; S.accessoNegato = "sospeso"; return;
     }
     S.utente.atletaId = mio.id;
@@ -294,6 +345,9 @@ async function caricaDati() {
   const { data: gare } = await sb.from("gara").select("id,data,luogo,gara,obiettivo,gruppo").order("data");
   _applicaGare(gare || []);
 
+  // diario di OGGI: riparto sempre vuoto (niente risposte di un altro utente o di ieri), poi se c'è nel DB lo riempio
+  if (typeof _diarioVuoto === "function") DEMO.diarioOggi = Object.assign(_diarioVuoto(), { _giorno: (typeof oggiISO === "function" ? oggiISO() : ""), _uid: S.utente.atletaId || S.utente.id });
+  DEMO._diarioFull = {};   // la cronologia completa va riletta (caricaDati riporta lo storico a 60 giorni)
   // diari (storico giorno per giorno): coach vede la società, atleta vede i propri (RLS). Ultimi ~60 giorni.
   try {
     await _codaDiarioFlush();   // reinvia i diari compilati offline prima di rileggere (così rientrano nel select)
@@ -337,11 +391,26 @@ async function caricaDati() {
     try { const { data: nv } = await sb.from("notifica_vista").select("chiave").eq("profilo_id", user.id); (nv || []).forEach(r => DEMO.notifVisti[r.chiave] = 1); } catch (e) { /* tabella assente o offline */ }
   }
 
+  // risultati di gara salvati come riga "gara" (quelli segnati dagli atleti): li riunisco al registro (senza doppioni)
+  try {
+    const { data: gareDb } = await sb.from("seduta_svolta").select("atleta_id,dati").eq("tipo", "gara");
+    DEMO.risultatiGara = DEMO.risultatiGara || [];
+    const ids = new Set(DEMO.risultatiGara.map(r => r.id));
+    (gareDb || []).forEach(row => { const r = row.dati && row.dati.gara; if (r && r.id && !ids.has(r.id)) { DEMO.risultatiGara.push(Object.assign({}, r, { atletaId: row.atleta_id })); ids.add(r.id); } });
+    DEMO.risultatiGara.sort((x, y) => String(y.data || "").localeCompare(String(x.data || "")));
+  } catch (e) { /* offline: resta il registro del bundle */ }
+
   // TAPPA 4 — sedute svolte: pistaLog/vbtLog + carico + storico per la vista + presenze/aderenza reali
   try {
     await _codaFlush();   // reinvia le sedute chiuse offline prima di rileggere (così rientrano nel select)
     const isoL = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
-    const sv0 = new Date(Date.now() - 180 * 86400000);
+    // finestra: 180 giorni, ma se la stagione (primo mesociclo programmato) è iniziata prima, da lì (max ~13 mesi):
+    // prima il report "Intera stagione" e le presenze stagione perdevano tutto quello oltre i 6 mesi
+    let sv0 = new Date(Date.now() - 180 * 86400000);
+    try {
+      const lim = isoL(new Date(Date.now() - 400 * 86400000));
+      (DEMO.atleti || []).forEach(a => { const p = (typeof _primoMesoInizio === "function") ? _primoMesoInizio(a) : null; if (p && p >= lim && p < isoL(sv0)) sv0 = new Date(p + "T00:00:00"); });
+    } catch (e) { /* programmi non ancora pronti: resto sui 180 giorni */ }
     const { data: svolteDb } = await sb.from("seduta_svolta").select("atleta_id,data,tipo,giorno,durata_min,rpe,fastidi,dati").eq("chiusa", true).gte("data", isoL(sv0)).order("data", { ascending: false });
     // + le sedute ancora in coda (non sincronizzate): l'atleta le vede lo stesso come "svolte"
     const pend = _codaLeggi().map(p => ({ atleta_id: p.atleta_id, data: p.data, tipo: p.tipo, giorno: p.giorno, durata_min: p.durata_min, rpe: p.rpe, fastidi: p.fastidi, dati: p.dati, _pending: true }));
@@ -350,6 +419,7 @@ async function caricaDati() {
     (svolte || []).forEach(sv => {
       if (sv.rpe != null) sv.rpe = Number(sv.rpe);              // numeric dal DB torna come stringa → riporto a numero
       if (sv.durata_min != null) sv.durata_min = Number(sv.durata_min);
+      if (sv.tipo === "gara" || (sv.dati && sv.dati.gara)) return;   // RISULTATO DI GARA (letto a parte): non è una seduta svolta
       if (sv.dati && sv.dati.fc) {   // riga FREQUENZA CARDIACA importata: NON è una seduta svolta (non conta per presenza/aderenza)
         (DEMO.fcSedute[sv.atleta_id] = DEMO.fcSedute[sv.atleta_id] || {})[sv.data] = sv.dati.fc;
         return;
@@ -423,12 +493,13 @@ async function caricaDati() {
     const stagStart = isoL(_n.getMonth() >= 8 ? new Date(_n.getFullYear(), 8, 1) : new Date(_n.getFullYear() - 1, 8, 1));
     let stagRows = [];
     // le corse EXTRA non sono presenze programmate: le escludo dal conteggio (contano solo come km)
-    try { const { data } = await sb.from("seduta_svolta").select("atleta_id,data").eq("chiusa", true).neq("tipo", "extra").gte("data", stagStart); stagRows = data || []; } catch (e) { /* ignora */ }
+    // (anche le righe "fc" = file dell'orologio importato NON sono presenze: prima ogni file contava come allenamento in più)
+    try { const { data } = await sb.from("seduta_svolta").select("atleta_id,data").eq("chiusa", true).not("tipo", "in", "(extra,fc,gara)").gte("data", stagStart); stagRows = data || []; } catch (e) { /* ignora */ }
     (DEMO.atleti || []).forEach(a => {
       // ADERENZA sul MESOCICLO attuale (dall'inizio del blocco che ha un programma): evita di conteggiare
       // periodi senza programma (es. blocco passato sovrascritto) che gonfiavano l'aderenza a ~100%.
       const mesoStart = (typeof _mesoInizioAtleta === "function" && _mesoInizioAtleta(a)) || meseStart;
-      const doneMeso = (svolte || []).filter(s => s.atleta_id === a.id && s.tipo !== "extra" && s.data >= mesoStart && s.data <= oggiStr).length;
+      const doneMeso = (svolte || []).filter(s => s.atleta_id === a.id && s.tipo !== "extra" && s.tipo !== "fc" && s.tipo !== "gara" && !(s.dati && (s.dati.fc || s.dati.gara)) && s.data >= mesoStart && s.data <= oggiStr).length;
       const progMeso = (typeof contaProgrammate === "function") ? contaProgrammate(a, mesoStart, oggiStr) : 0;
       // "stagione" = conteggio svolti DAL PRIMO MESOCICLO (non da date orfane precedenti, es. blocco sovrascritto per errore)
       const stagFloor = (typeof _primoMesoInizio === "function" && _primoMesoInizio(a)) || stagStart;
@@ -493,32 +564,156 @@ function profiloIncompleto(a) {
 }
 
 // ---------- programmi & dati custom nel DB (JSON per società) ----------
+// PROTEZIONE DATI (v3.40). Prima, ogni volta che l'app andava in background, il coach RISCRIVEVA tutto il
+// bundle anche senza aver toccato nulla: un telefono con dati vecchi in memoria cancellava il lavoro fatto
+// dal PC (o da un altro allenatore). Ora:
+//  1) si scrive SOLO se c'è una modifica vera (_bundleSporco, acceso da salvaCustom → salvaDatiDB);
+//  2) la scrittura è CONDIZIONATA alla versione letta (updated_at): se nel frattempo qualcun altro ha salvato,
+//     si UNISCONO le modifiche (le parti cambiate da me + quelle cambiate dall'altro) invece di sovrascrivere;
+//  3) tornando sull'app si ricarica il bundle se sul server ce n'è uno più nuovo (aggiornaBundleSeCambiato).
 let _datiDBTimer = null;
+let _bundleSporco = false;     // modifiche del coach non ancora scritte sul DB
+let _bundleVer = null;         // updated_at della versione del server da cui parto (null = ignota)
+let _bundleBase = null;        // istantanea per chiave dell'ultima versione allineata col server
+let _bundleSoc = null;         // società a cui si riferiscono versione/istantanea
+let _bundleExtra = {};         // chiavi del bundle che questa versione dell'app non conosce: si conservano
+let _bundleScrittura = null, _bundleRiprova = false;   // una scrittura alla volta
+
+function _bundleSnap(b) {
+  const o = {};
+  Object.keys(b || {}).forEach(K => {
+    const v = b[K];
+    if (v && typeof v === "object" && !Array.isArray(v)) { const m = {}; Object.keys(v).forEach(k => { m[k] = JSON.stringify(v[k]); }); o[K] = { obj: m }; }
+    else o[K] = { s: JSON.stringify(v) };
+  });
+  return o;
+}
+// unione a 2 livelli (chiave → sotto-chiave, es. pista → gruppo, pistaAtleta → atleta):
+// ciò che ho cambiato io rispetto alla base vince, il resto lo prendo dal server (modifiche dell'altro).
+function _bundleMerge(mio, base, srv) {
+  srv = srv || {};
+  const isObj = x => !!x && typeof x === "object" && !Array.isArray(x);
+  const out = {};
+  new Set([...Object.keys(srv), ...Object.keys(mio)]).forEach(K => {
+    const m = mio[K], s = srv[K], b = base && base[K];
+    if (isObj(m) && (s == null || isObj(s))) {
+      const r = {};
+      new Set([...Object.keys(s || {}), ...Object.keys(m)]).forEach(k => {
+        const cambiato = JSON.stringify(m[k]) !== (b && b.obj ? b.obj[k] : undefined);
+        if (cambiato) { if (m[k] !== undefined) r[k] = m[k]; }
+        else if (s && s[k] !== undefined) r[k] = s[k];
+      });
+      out[K] = r;
+    } else {
+      const cambiato = JSON.stringify(m) !== (b ? b.s : undefined);
+      out[K] = cambiato ? m : (s !== undefined ? s : m);
+    }
+  });
+  return out;
+}
+function _bundleExtraDa(d) {
+  _bundleExtra = {};
+  const noti = (typeof bundleCustom === "function") ? bundleCustom() : {};
+  Object.keys(d || {}).forEach(K => { if (!(K in noti)) _bundleExtra[K] = d[K]; });
+}
+function _bundleLocale() { if (S.curiosando) return; try { localStorage.setItem(CHIAVE_SALVATAGGIO, JSON.stringify(bundleCustom())); if (S.utente && S.utente.societaId) localStorage.setItem("metis_custom_soc", S.utente.societaId); } catch (e) { } }
+
+async function _scriviBundle() {
+  if (!_bundleSporco) return true;
+  if (typeof S === "undefined" || S.curiosando || !S.utente || S.utente.ruolo !== "coach" || !S.utente.societaId) return false;
+  if (!sb || typeof bundleCustom !== "function") return false;
+  const soc = S.utente.societaId;
+  if (_bundleSoc && _bundleSoc !== soc) return false;   // stato di un'altra società in memoria: non scrivere mai
+  for (let tent = 0; tent < 4; tent++) {
+    _bundleSporco = false;   // se il coach modifica DURANTE la scrittura torna true e si riscrive dopo
+    const mio = Object.assign({}, _bundleExtra || {}, bundleCustom());
+    const ora = new Date().toISOString();
+    let scritto = null;
+    try {
+      if (_bundleVer) {
+        const { data, error } = await sb.from("societa_dati").update({ dati: mio, updated_at: ora }).eq("societa_id", soc).eq("updated_at", _bundleVer).select("updated_at");
+        if (error) throw error;
+        if (data && data.length) scritto = data[0].updated_at;
+      } else {
+        const { data: ex, error: e1 } = await sb.from("societa_dati").select("updated_at").eq("societa_id", soc).maybeSingle();
+        if (e1) throw e1;
+        if (!ex) {   // società nuova: prima riga
+          const { data, error } = await sb.from("societa_dati").insert({ societa_id: soc, dati: mio, updated_at: ora }).select("updated_at");
+          if (error && error.code !== "23505") throw error;
+          if (data && data.length) scritto = data[0].updated_at;
+        }
+      }
+    } catch (e) { _bundleSporco = true; throw e; }
+    if (scritto) { _bundleVer = scritto; _bundleBase = _bundleSnap(mio); _bundleSoc = soc; return true; }
+    // CONFLITTO: un altro dispositivo/allenatore ha salvato nel frattempo → unisco invece di sovrascrivere
+    const { data: srv, error: e2 } = await sb.from("societa_dati").select("dati,updated_at").eq("societa_id", soc).maybeSingle();
+    if (e2) { _bundleSporco = true; throw e2; }
+    _bundleSporco = true;
+    if (!srv) { _bundleVer = null; continue; }
+    const unito = _bundleMerge(mio, _bundleBase, srv.dati || {});
+    applicaBundle(unito); _bundleExtraDa(unito);
+    if (typeof _invalidaSeduteGen === "function") _invalidaSeduteGen();
+    _bundleBase = _bundleSnap(srv.dati || {}); _bundleVer = srv.updated_at; _bundleSoc = soc;
+    _bundleLocale();
+    if (typeof avvisoBreve === "function") avvisoBreve("🔄 Unite le modifiche salvate da un altro dispositivo o allenatore");
+  }
+  return false;
+}
+function _scriviBundleSerie() {
+  if (_bundleScrittura) { _bundleRiprova = true; return _bundleScrittura; }
+  _bundleScrittura = (async () => {
+    try { do { _bundleRiprova = false; await _scriviBundle(); } while (_bundleRiprova && _bundleSporco); }
+    catch (e) { /* offline: resta "sporco" in locale, si riscrive al prossimo salvataggio / ritorno online */ }
+    finally { _bundleScrittura = null; }
+  })();
+  return _bundleScrittura;
+}
 function salvaDatiDB() {
   if (S.curiosando) return;   // super-admin in sola lettura su un'altra società: non salvare mai
   if (!haDB() || typeof bundleCustom !== "function") return;
+  _bundleSporco = true;
   clearTimeout(_datiDBTimer);
-  _datiDBTimer = setTimeout(async () => {
-    try {
-      await sb.from("societa_dati").upsert({ societa_id: S.utente.societaId, dati: bundleCustom(), updated_at: new Date().toISOString() });
-    } catch (e) { /* offline: resta salvato in locale, si sincronizza al prossimo salvataggio */ }
-  }, 1500);
+  _datiDBTimer = setTimeout(() => { _datiDBTimer = null; _scriviBundleSerie(); }, 1500);
 }
-// scrive SUBITO il bundle sul DB, senza aspettare il debounce: da chiamare PRIMA di ricaricare
-// la pagina (auto-aggiornamento) o quando l'app va in background, così non si perde l'ultima modifica.
+// scrive SUBITO le modifiche in sospeso (prima di ricaricare, quando l'app va in background, all'uscita).
+// Se NON c'è nessuna modifica non scrive niente: era questo che sovrascriveva i dati più nuovi.
 async function flushDatiDB() {
   if (typeof S === "undefined" || S.curiosando) return;
-  if (!haDB() || typeof bundleCustom !== "function") return;
-  if (!(S.utente && S.utente.ruolo === "coach" && S.utente.societaId)) return;   // solo il coach scrive il bundle
+  if (!_bundleSporco && !_bundleScrittura) return;
+  if (!haDB() || !(S.utente && S.utente.ruolo === "coach" && S.utente.societaId)) return;   // solo il coach scrive il bundle
   clearTimeout(_datiDBTimer); _datiDBTimer = null;
-  try { await sb.from("societa_dati").upsert({ societa_id: S.utente.societaId, dati: bundleCustom(), updated_at: new Date().toISOString() }); } catch (e) { /* offline: resta in locale */ }
+  await _scriviBundleSerie();
 }
 async function caricaDatiDB() {
   if (!haDB() || typeof applicaBundle !== "function") return;
+  _bundleSoc = S.utente.societaId;
   try {
-    const { data } = await sb.from("societa_dati").select("dati").eq("societa_id", S.utente.societaId).maybeSingle();
-    if (data && data.dati) applicaBundle(data.dati);
-  } catch (e) { /* nessun dato nel DB: si usa demo/locale */ }
+    const { data, error } = await sb.from("societa_dati").select("dati,updated_at").eq("societa_id", S.utente.societaId).maybeSingle();
+    if (error) throw error;
+    if (data && data.dati) { applicaBundle(data.dati); _bundleExtraDa(data.dati); _bundleVer = data.updated_at; _bundleBase = _bundleSnap(data.dati); }
+    else { _bundleVer = null; _bundleExtra = {}; _bundleBase = _bundleSnap(bundleCustom()); }   // società nuova: ancora nessuna riga
+    _bundleSporco = false;
+    _bundleLocale();
+  } catch (e) {
+    // offline/errore: parto da ciò che ho; versione del server ignota → alla prima scrittura si UNISCE (non sovrascrive)
+    _bundleVer = null; _bundleBase = _bundleSnap(bundleCustom());
+  }
+}
+// tornando sull'app (o col pulsante 🔄): se sul server c'è un bundle più nuovo lo prendo.
+// Le mie modifiche in sospeso vengono scritte prima (e unite). Ritorna true se ha caricato dati nuovi.
+async function aggiornaBundleSeCambiato() {
+  if (!haDB() || S.curiosando || !_bundleSoc || _bundleSoc !== S.utente.societaId) return false;
+  if (_bundleSporco || _bundleScrittura) { if (S.utente.ruolo === "coach") await flushDatiDB(); return false; }
+  try {
+    const { data: v, error } = await sb.from("societa_dati").select("updated_at").eq("societa_id", _bundleSoc).maybeSingle();
+    if (error || !v || !v.updated_at || v.updated_at === _bundleVer) return false;
+    const { data } = await sb.from("societa_dati").select("dati,updated_at").eq("societa_id", _bundleSoc).maybeSingle();
+    if (!data || !data.dati || _bundleSporco || _bundleScrittura) return false;
+    applicaBundle(data.dati); _bundleExtraDa(data.dati); _bundleVer = data.updated_at; _bundleBase = _bundleSnap(data.dati);
+    if (typeof _invalidaSeduteGen === "function") _invalidaSeduteGen();
+    _bundleLocale();
+    return true;
+  } catch (e) { return false; }
 }
 
 // ---------- auto-adattamenti del programma fatti dall'ATLETA pro (tabella atleta_adatta) ----------
@@ -537,13 +732,20 @@ const _adattaTimers = {};
 function salvaAdattaAtletaDB(aid) {
   if (!aid || !haDB()) return;
   clearTimeout(_adattaTimers[aid]);
-  _adattaTimers[aid] = setTimeout(async () => {
-    const dati = (DEMO.adattaSelf && DEMO.adattaSelf[aid]) || {};
-    try {
-      if (!dati || !Object.keys(dati).length) { await sb.from("atleta_adatta").delete().eq("atleta_id", aid); return; }
-      await sb.from("atleta_adatta").upsert({ atleta_id: aid, dati: dati, updated_at: new Date().toISOString() }, { onConflict: "atleta_id" });
-    } catch (e) { /* offline: resta in locale, si risincronizza al prossimo salvataggio */ }
-  }, 1200);
+  _adattaTimers[aid] = setTimeout(() => { _adattaTimers[aid] = null; _scriviAdatta(aid); }, 1200);
+}
+async function _scriviAdatta(aid) {
+  const dati = (DEMO.adattaSelf && DEMO.adattaSelf[aid]) || {};
+  try {
+    if (!dati || !Object.keys(dati).length) { await sb.from("atleta_adatta").delete().eq("atleta_id", aid); return; }
+    await sb.from("atleta_adatta").upsert({ atleta_id: aid, dati: dati, updated_at: new Date().toISOString() }, { onConflict: "atleta_id" });
+  } catch (e) { /* offline: resta in locale, si risincronizza al prossimo salvataggio */ }
+}
+// scrive SUBITO gli adattamenti in attesa (prima di un ricaricamento / quando l'app va in background)
+async function flushAdattaDB() {
+  const ids = Object.keys(_adattaTimers).filter(k => _adattaTimers[k]);
+  ids.forEach(k => { clearTimeout(_adattaTimers[k]); _adattaTimers[k] = null; });
+  await Promise.all(ids.map(_scriviAdatta));
 }
 // il coach azzera TUTTI gli adattamenti di un atleta (torna al programma del coach/madre)
 async function azzeraAdattaAtletaDB(aid) {
@@ -623,37 +825,58 @@ function _codaDiarioAggiungi(p) {
   _codaDiarioScrivi(arr);
 }
 function codaDiarioPendenti() { return _codaDiarioLeggi().length; }
-async function _codaDiarioFlush() {
-  if (!haDB()) return { rimasti: codaDiarioPendenti(), errore: null };
-  const arr = _codaDiarioLeggi();
-  if (!arr.length) return { rimasti: 0, errore: null };
-  const rimasti = []; let ultimo = null;
-  for (const p of arr) {
-    try { const { error } = await sb.from("diario").upsert(p, { onConflict: "atleta_id,data" }); if (error) { rimasti.push(p); ultimo = error.message || String(error); } }
-    catch (e) { rimasti.push(p); ultimo = (e && e.message) || String(e); }
-  }
-  _codaDiarioScrivi(rimasti);
-  return { rimasti: rimasti.length, errore: ultimo };
+// Invio della coda: UN invio alla volta, e dalla coda tolgo SOLO la voce appena inviata (riletta al momento).
+// Prima si riscriveva la coda intera alla fine → una voce aggiunta DURANTE l'invio veniva cancellata (persa).
+let _codaDiarioInCorso = null;
+function _codaDiarioFlush() {
+  if (_codaDiarioInCorso) return _codaDiarioInCorso;
+  _codaDiarioInCorso = (async () => {
+    if (!haDB()) return { rimasti: codaDiarioPendenti(), errore: null };
+    const arr = _codaDiarioLeggi();
+    let ultimo = null;
+    for (const p of arr) {
+      try {
+        const { error } = await sb.from("diario").upsert(p, { onConflict: "atleta_id,data" });
+        if (error) { ultimo = error.message || String(error); continue; }
+        const cur = _codaDiarioLeggi(), js = JSON.stringify(p);
+        const i = cur.findIndex(x => x.atleta_id === p.atleta_id && x.data === p.data && JSON.stringify(x) === js);   // se nel frattempo è stata aggiornata, resta la nuova
+        if (i >= 0) { cur.splice(i, 1); _codaDiarioScrivi(cur); }
+      } catch (e) { ultimo = (e && e.message) || String(e); }
+    }
+    return { rimasti: codaDiarioPendenti(), errore: ultimo };
+  })().finally(() => { _codaDiarioInCorso = null; });
+  return _codaDiarioInCorso;
 }
 // totale voci in attesa (sedute + diario): per il banner "da inviare"
 function codaTotalePendenti() { return codaSvoltePendenti() + codaDiarioPendenti(); }
 
 // alla riconnessione, reinvia da soli sedute + diario in coda e aggiorna la schermata
 if (typeof window !== "undefined" && window.addEventListener) {
-  window.addEventListener("online", function () { Promise.all([_codaFlush(), _codaDiarioFlush()]).then(function () { if (typeof disegna === "function") disegna(); }); });
+  window.addEventListener("online", function () {
+    if (typeof flushDatiDB === "function") { try { flushDatiDB(); } catch (e) { } }   // modifiche coach fatte offline
+    Promise.all([_codaFlush(), _codaDiarioFlush()]).then(function () { if (typeof disegna === "function") disegna(); });
+  });
 }
 // prova a reinviare tutte le sedute in coda; toglie dalla coda solo quelle andate a buon fine
-async function _codaFlush() {
-  if (!haDB()) return { rimasti: codaSvoltePendenti(), errore: null };
-  const arr = _codaLeggi();
-  if (!arr.length) return { rimasti: 0, errore: null };
-  const rimasti = []; let ultimo = null;
-  for (const p of arr) {
-    try { const { error } = await sb.from("seduta_svolta").upsert(p, { onConflict: "atleta_id,chiave" }); if (error) { rimasti.push(p); ultimo = error.message || String(error); } }
-    catch (e) { rimasti.push(p); ultimo = (e && e.message) || String(e); }
-  }
-  _codaScrivi(rimasti);
-  return { rimasti: rimasti.length, errore: ultimo };
+let _codaInCorso = null;
+function _codaFlush() {
+  if (_codaInCorso) return _codaInCorso;
+  _codaInCorso = (async () => {
+    if (!haDB()) return { rimasti: codaSvoltePendenti(), errore: null };
+    const arr = _codaLeggi();
+    let ultimo = null;
+    for (const p of arr) {
+      try {
+        const { error } = await sb.from("seduta_svolta").upsert(p, { onConflict: "atleta_id,chiave" });
+        if (error) { ultimo = error.message || String(error); continue; }
+        const cur = _codaLeggi(), js = JSON.stringify(p);
+        const i = cur.findIndex(x => x.atleta_id === p.atleta_id && x.chiave === p.chiave && JSON.stringify(x) === js);
+        if (i >= 0) { cur.splice(i, 1); _codaScrivi(cur); }
+      } catch (e) { ultimo = (e && e.message) || String(e); }
+    }
+    return { rimasti: codaSvoltePendenti(), errore: ultimo };
+  })().finally(() => { _codaInCorso = null; });
+  return _codaInCorso;
 }
 // invio MANUALE della coda (pulsante "Invia ora"): forza la sincronizzazione delle sedute rimaste sul telefono
 async function inviaCodaOra() {
@@ -733,6 +956,19 @@ async function salvaSedutaSvoltaDB(s) {
     _codaFlush();   // salvataggio ok → tento di svuotare eventuale arretrato
   } catch (e) { _codaAggiungi(payload); }   // offline / errore rete: resta in coda, si reinvia da sola
 }
+// RISULTATO DI GARA: il registro gare sta nel bundle del coach, che l'atleta NON può scrivere → quelli segnati
+// dall'atleta restavano solo sul suo telefono (persi al logout, il coach non li vedeva). Li salvo anche come riga
+// seduta_svolta tipo "gara" (l'atleta può scrivere le sue), e al caricamento li riunisco al registro.
+async function salvaRisultatoGaraDB(r) {
+  if (!r || !r.atletaId || !haDB() || String(r.atletaId).startsWith("loc")) return true;
+  const payload = { atleta_id: r.atletaId, chiave: "gara-" + r.id, tipo: "gara", data: r.data || oggiISO(), durata_min: null, rpe: null, fastidi: false, giorno: null, chiusa: true, dati: { gara: r } };
+  try { const { error } = await sb.from("seduta_svolta").upsert(payload, { onConflict: "atleta_id,chiave" }); if (error) { alert("Errore nel salvataggio del risultato: " + error.message); return false; } } catch (e) { alert("Salvataggio del risultato non riuscito (connessione?)."); return false; }
+  return true;
+}
+async function eliminaRisultatoGaraDB(r) {
+  if (!r || !r.atletaId || !haDB()) return;
+  try { await sb.from("seduta_svolta").delete().eq("atleta_id", r.atletaId).eq("chiave", "gara-" + r.id); } catch (e) { }
+}
 // FREQUENZA CARDIACA importata dall'orologio: la lego alla GIORNATA (una riga seduta_svolta
 // a parte, tipo "fc", che NON conta come seduta svolta). Coach e atleta la rivedono nella seduta.
 async function salvaFcDB(aid, data, fcData) {
@@ -792,7 +1028,7 @@ function ricalcolaCarico(svolte) {
     if (!load) return;
     (perA[sv.atleta_id] = perA[sv.atleta_id] || []).push({ t: new Date(sv.data + "T00:00:00").getTime(), load });
   });
-  const oggiMid = new Date((new Date()).toISOString().slice(0, 10) + "T00:00:00").getTime();
+  const oggiMid = new Date(oggiISO() + "T00:00:00").getTime();
   Object.keys(perA).forEach(aid => {
     const arr = perA[aid];
     const m = DEMO.mon[aid] = DEMO.mon[aid] || monDefault();
@@ -841,7 +1077,7 @@ function aggiungiAtletaLocale(a) {
     gambaStacco: a.gamba_stacco, altezza: a.altezza_cm, peso: a.peso_kg
   };
   DEMO.atleti.push({
-    id: a.id, nome: a.nome, disciplina: a.disciplina, specialita: a.specialita,
+    id: a.id, nome: a.nome, disciplina: a.disciplina, specialita: a.specialita || "",   /* null dal DB → "" (prima si leggeva "null") */
     email: a.email || "", haAccesso: !!a.profilo_id, dataNascita: a.data_nascita || "",
     presenzeMese: [0, 0], presenzeStagione: [0, 0], test: [], pb: [], massimali: [],
     scheda: { anagrafica: anag, pb: [], massimali: [], salti: [] }
@@ -1004,15 +1240,17 @@ async function creaPB(atletaId, d) {
   return true;
 }
 // aggiorna il PB in allenamento per una distanza solo se il tempo è un nuovo migliore (meno = meglio)
-async function aggiornaPbAllenamento(atletaId, distanza, tempo) {
+async function aggiornaPbAllenamento(atletaId, distanza, tempo, dataISO) {
   if (atletaBloccato(atletaId)) return false; // silenzioso: aggiornamento PB automatico
   if (!atletaId || !distanza || !(tempo > 0)) return false;
+  if (!(parseFloat(distanza) > 0) || /NaN|undefined|-/.test(String(distanza))) return false;   // niente PB su "NaN m" / scale "40-50-60 m"
   const a = _atl(atletaId);
   if (a) {
     const attuale = (a.scheda.pb || []).filter(p => p[0] === distanza && (p[7] || "gara") === "allenamento").map(p => Number(p[1]));
     if (attuale.length && Math.min(...attuale) <= tempo) return false; // non è un nuovo PB
   }
-  return creaPB(atletaId, { distanza, tempo: Math.round(tempo * 100) / 100, data: new Date().toISOString().slice(0, 10), stagione: null, obiettivo: null, origine: "allenamento" });
+  // data = giorno dell'ALLENAMENTO (locale), non "oggi in UTC"
+  return creaPB(atletaId, { distanza, tempo: Math.round(tempo * 100) / 100, data: dataISO || (typeof oggiISO === "function" ? oggiISO() : new Date().toISOString().slice(0, 10)), stagione: null, obiettivo: null, origine: "allenamento" });
 }
 
 async function creaMassimale(atletaId, d) {

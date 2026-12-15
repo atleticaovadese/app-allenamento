@@ -607,7 +607,10 @@ function apriEsScheda(kind, idx) {
     nome = x.nome; key = "custom:" + x.id; cid = x.id;
     corpo = `<p style="font-size:14px;margin:0;white-space:pre-wrap">${(x.spiegazione || "").replace(/</g, "&lt;") || "<span class='et'>(nessuna spiegazione)</span>"}</p>`;
   }
-  const url = esVideoDi(key), emb = (typeof ytEmbed === "function") ? ytEmbed(url) : "";
+  // solo link http(s): un "javascript:..." salvato come video sarebbe codice eseguito al tocco
+  const urlRaw = esVideoDi(key), url = /^https?:\/\//i.test(String(urlRaw || "").trim()) ? escH(String(urlRaw).trim()) : "";
+  const emb = (url && typeof ytEmbed === "function") ? ytEmbed(urlRaw) : "";
+  nome = escH(nome);
   const implEng = { Peso: "shot put", Giavellotto: "javelin throw", Disco: "discus throw", Martello: "hammer throw", "Multilanci comuni": "medicine ball throw" }[cat] || cat;
   const searchUrl = "https://www.youtube.com/results?search_query=" + encodeURIComponent(implEng + " " + nome + " drill");
   mostraFoglio(`

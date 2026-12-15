@@ -84,7 +84,7 @@ function applicaBundle(c) {
 function caricaCustom() {
   try {
     const raw = localStorage.getItem(CHIAVE_SALVATAGGIO);
-    if (raw) applicaBundle(JSON.parse(raw));
+    if (raw) { const b = JSON.parse(raw); applicaBundle(typeof _neutralizzaJSON === "function" ? _neutralizzaJSON(b) : b); }   // stessa protezione XSS dei dati dal DB
   } catch (e) { /* niente da caricare */ }
 }
 
@@ -103,7 +103,7 @@ function salvaCustom() {
 function salvaSessione(atletaId, tipo, dati, data) {
   if (!atletaId) return false;
   DEMO.testSessioni = DEMO.testSessioni || [];
-  DEMO.testSessioni.push({ id: "ts" + Date.now(), atletaId, tipo, data: data || new Date().toISOString().slice(0, 10), dati });
+  DEMO.testSessioni.push({ id: "ts" + Date.now(), atletaId, tipo, data: data || (typeof oggiISO === "function" ? oggiISO() : new Date().toISOString().slice(0, 10)), dati });   // data LOCALE (toISOString = UTC → giorno prima dopo mezzanotte)
   salvaCustom();
   return true;
 }
@@ -250,7 +250,13 @@ function vistaImportExport() {
 }
 
 // ---------- export CSV (Excel) — nessuna libreria, apri direttamente in Excel ----------
-function _csvCell(v) { v = (v == null ? "" : String(v)); return /[";\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
+// una cella di TESTO che inizia con = + - @ verrebbe eseguita da Excel come formula (iniezione di formule):
+// la neutralizzo con un apostrofo. I numeri negativi veri restano numeri.
+function _csvCell(v) {
+  if (typeof v !== "number") { v = (v == null ? "" : String(v)); if (/^[=+\-@\t\r]/.test(v) && !/^-?\d+([.,]\d+)?$/.test(v)) v = "'" + v; }
+  else v = String(v);
+  return /[";\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+}
 function scaricaCSV(nome, righe) {
   const csv = (righe || []).map(r => r.map(_csvCell).join(";")).join("\r\n");
   const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8;" });

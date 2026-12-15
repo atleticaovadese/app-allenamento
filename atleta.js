@@ -800,7 +800,7 @@ function _extraInfo(sv) {
     const passo = (d.passoSec && typeof _mzMMSS === "function") ? _mzMMSS(d.passoSec) + "/km" : "";
     const disl = (d.dislivello != null && d.dislivello !== "") ? d.dislivello + " m D+" : "";
     const parti = [d.km + " km", passo, disl, sv.durata_min ? "~" + sv.durata_min + "′" : "", d.note || ""].filter(Boolean);
-    return { icona: "🏃", titolo: "Corsa extra", riga: parti.join(" · "), dettaglio: [] };
+    return { icona: "🏃", titolo: "Corsa extra", riga: escH(parti.join(" · ")), dettaglio: [] };   // testo dell'atleta: escapato (va in innerHTML)
   }
   const MAP = { palestra: ["🏋", "Palestra extra"], bici: ["🚴", "Bici extra"], nuoto: ["🏊", "Nuoto extra"], pista: ["🏃", "Pista extra"] };
   const [icona, titolo] = MAP[d.ambito] || MAP.pista;
@@ -827,7 +827,7 @@ function _extraInfo(sv) {
   if (sv.durata_min) sintesi.push("~" + sv.durata_min + "′");
   if (d.cosa) sintesi.push(d.cosa);
   if (d.note) sintesi.push(d.note);
-  return { icona, titolo, riga: sintesi.join(" · ") || "allenamento in più", dettaglio };
+  return { icona, titolo, riga: escH(sintesi.join(" · ")) || "allenamento in più", dettaglio: dettaglio.map(escH) };   // testo dell'atleta: escapato
 }
 
 // ---- form "allenamento in più" RICCO: pista/nuoto/bici (contenuto, distanza, n°, recupero min:sec, tempi; +km/dislivello) · palestra (esercizio da lista, serie, rep, recupero min:sec, peso) ----
