@@ -102,9 +102,10 @@ function _rProgrammaMesocicli(a, gOverride, soloMeso, inclusiAtleti) {
   const riscDett = gi => {
     const risc = gi.risc || {};
     const tipi = (typeof RISC_TIPI_PISTA !== "undefined") ? RISC_TIPI_PISTA : [];
-    const parts = tipi.filter(([k]) => risc[k] && risc[k].on).map(([k, label]) => {
+    const ord = (typeof riscOrdine === "function") ? riscOrdine(gi).map(k => tipi.find(t => t[0] === k)).filter(Boolean) : tipi;
+    const parts = ord.filter(([k]) => risc[k] && risc[k].on).map(([k, label]) => {
       const prot = risc[k].prot || "";
-      const es = (prot && DEMO.schede && DEMO.schede[prot]) ? DEMO.schede[prot] : [];
+      const es = (typeof riscVoci === "function") ? riscVoci(gi, k) : ((prot && DEMO.schede && DEMO.schede[prot]) ? DEMO.schede[prot] : []);
       return `<div class="rz"><b>${esc(label)}</b>${prot ? " — " + esc(prot) : ""}${es.length ? `<div class="rzes">${es.map(esc).join(" · ")}</div>` : ""}</div>`;
     });
     return parts.length ? `<div class="gsec"><span class="gk">Riscaldamento</span>${parts.join("")}</div>` : "";

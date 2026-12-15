@@ -306,6 +306,8 @@ select{padding:11px 12px;border:1px solid var(--line2);border-radius:var(--r);ba
 .segm button{flex:1;background:var(--card2);border:1px solid var(--line2);color:var(--txt2);
   border-radius:var(--r);padding:9px 6px;font-size:13px}
 .segm button.on{background:var(--blu-pieno);border-color:var(--blu-pieno);color:#fff;font-weight:600}
+.segm-wrap{flex-wrap:wrap}
+.segm-wrap button{min-width:120px}
 
 /* ---- cruscotto a quadranti ---- */
 .oggi{background:linear-gradient(180deg,#2b6fd6,#2159b0);border:0;cursor:pointer}

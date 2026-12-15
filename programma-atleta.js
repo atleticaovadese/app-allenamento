@@ -101,7 +101,7 @@ function generaSedutaPista(g, giornoNum, settIdx, dataISO, meso, atleta, prog) {
   return _cacheSeduta({
     id: "gen-p-" + aid + "-" + dataISO + "-g" + giornoNum, tipo: "pista", giorno: giornoNum, quando: "", data: dataLunga(dataISO), dataISO: dataISO, atletaId: aid,
     _gi: giornoNum - 1, _wk: settIdx, _tipoAdatta: "pista",
-    focus: (meso && meso.focus) || "", obiettivi: (sett && sett.nota) || "", notaCoach: "", riscaldamento: (typeof riscLista === "function" ? riscLista(g) : []),
+    focus: (meso && meso.focus) || "", obiettivi: (sett && sett.nota) || "", notaCoach: "", riscaldamento: (typeof riscLista === "function" ? riscLista(g) : []), riscVoci: (typeof riscVociMap === "function" ? riscVociMap(g) : null),
     plio: (g.plio || []).filter(r => r.es),
     core: (g.core || []).filter(r => r.es),
     speciali: (g.speciali || []).filter(r => r.es),
@@ -124,7 +124,7 @@ function _generaSedutaBici(g, giornoNum, settIdx, dataISO, meso, atleta, prog) {
     _gi: giornoNum - 1, _wk: settIdx, _tipoAdatta: "pista",
     quando: "", data: dataLunga(dataISO), dataISO: dataISO, atletaId: aid,
     focus: (meso && meso.focus) || "", obiettivi: (sett && sett.nota) || "", notaCoach: "",
-    riscaldamento: (typeof riscLista === "function" ? riscLista(g) : []),
+    riscaldamento: (typeof riscLista === "function" ? riscLista(g) : []), riscVoci: (typeof riscVociMap === "function" ? riscVociMap(g) : null),
     elementi, durata: null, rpe: null, fastidi: false, chiusa: false
   });
 }
@@ -253,7 +253,7 @@ function generaSedutaPal(g, giornoNum, settIdx, dataISO, meso, atleta) {
   return _cacheSeduta({
     id: "gen-l-" + aid + "-" + dataISO + "-g" + giornoNum, tipo: "palestra", giorno: giornoNum, quando: "", data: dataLunga(dataISO), dataISO: dataISO, atletaId: aid,
     _gi: giornoNum - 1, _wk: settIdx, _tipoAdatta: "palestra",
-    focus: (meso && meso.focus) || "", obiettivi: (sett && sett.nota) || "", notaCoach: "", riscaldamento: (typeof riscLista === "function" ? riscLista(g) : []),
+    focus: (meso && meso.focus) || "", obiettivi: (sett && sett.nota) || "", notaCoach: "", riscaldamento: (typeof riscLista === "function" ? riscLista(g) : []), riscVoci: (typeof riscVociMap === "function" ? riscVociMap(g) : null),
     plio: (g.plio || []).filter(r => r.es),
     core: (g.core || []).filter(r => r.es),
     speciali: (g.speciali || []).filter(r => r.es),
@@ -474,20 +474,61 @@ function toggleAssegna(id) {
   if (typeof salvaCustom === "function") salvaCustom();
   disegna();
 }
-// barra condivisa in cima agli editor di programma: chi segue il madre (flag) + stampa PDF
+// in cima agli editor (dentro la card «Programma per»): chi segue il madre → si sceglie in una FINESTRA + stampa PDF
 function _barraProgrammaMadre(g) {
   const atl = (typeof atletiDelGruppo === "function") ? atletiDelGruppo(g) : [];
-  const nAss = atl.filter(a => programmaAssegnatoA(a.id)).length;
-  const chips = atl.map(a => { const on = programmaAssegnatoA(a.id); return `<button class="chip" style="border-color:${on ? "var(--blu)" : "var(--line2)"};color:${on ? "var(--blu)" : "var(--txt3)"};background:${on ? "var(--blu-bg)" : "var(--card2)"}" onclick="toggleAssegna('${a.id}')">${on ? "☑" : "☐"} ${a.nome}</button>`; }).join("");
-  return `<div class="card">
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-      <p class="et" style="margin:0"><b>Chi segue questo programma madre</b> · ${nAss}/${atl.length}</p>
-      <button class="btn btn-2" style="width:auto;padding:7px 12px;font-size:13px" onclick="apriStampaProgramma('${g}')">🖨 Stampa in PDF</button>
-    </div>
-    ${atl.length ? `<div style="display:flex;flex-wrap:wrap;gap:8px">${chips}</div>
-      <p class="et" style="margin-top:8px;color:var(--txt3)">Togli il flag a chi NON deve seguire il madre (programma su misura, infortunato…). Senza flag l'atleta non vede sedute finché non lo riattivi.</p>` : `<p class="et">Nessun atleta in questo gruppo.</p>`}
-  </div>`;
+  const fuori = atl.filter(a => !programmaAssegnatoA(a.id));
+  const nAss = atl.length - fuori.length;
+  const esc = v => (typeof escH === "function") ? escH(v) : String(v == null ? "" : v);
+  const nota = !atl.length ? "Nessun atleta in questo gruppo."
+    : !fuori.length ? "Lo seguono tutti gli atleti del gruppo."
+    : `Non lo seguono: ${fuori.slice(0, 4).map(a => esc(a.nome)).join(", ")}${fuori.length > 4 ? ` e altri ${fuori.length - 4}` : ""}.`;
+  return `<button class="btn btn-2" style="margin-top:12px;text-align:left;display:flex;align-items:center;gap:10px" onclick="apriChiSegue('${g}')">
+      <span style="font-size:20px">👥</span><span style="flex:1"><b>Chi segue questo programma</b><br><span class="et" style="margin:0">${nAss} su ${atl.length} atleti · tocca per scegliere</span></span><span class="freccia">›</span></button>
+    <p class="et" style="margin:6px 0 0">${nota}</p>
+    <button class="btn btn-2" style="width:auto;padding:7px 12px;font-size:13px;margin-top:10px" onclick="apriStampaProgramma('${g}')">🖨 Stampa in PDF</button>`;
 }
+// finestra «chi segue il madre»: cerca, spunta/togli, tutti/nessuno (senza 200 nomi in pagina)
+function apriChiSegue(g) {
+  const atl = ((typeof atletiDelGruppo === "function") ? atletiDelGruppo(g) : []).slice().sort((x, y) => String(x.nome).localeCompare(String(y.nome)));
+  const esc = v => (typeof escH === "function") ? escH(v) : String(v == null ? "" : v);
+  const tipo = S.vista === "palestra" ? "palestra" : "pista";
+  const haPers = id => tipo === "palestra" ? !!(DEMO.palAtleta && DEMO.palAtleta[id]) : !!(DEMO.pistaAtleta && DEMO.pistaAtleta[id]);
+  const nomeG = (typeof GRUPPI_PROG !== "undefined" && (GRUPPI_PROG.find(x => x[0] === g) || [])[1]) || "";
+  const nAss = atl.filter(a => programmaAssegnatoA(a.id)).length;
+  const righe = atl.map(a => { const on = programmaAssegnatoA(a.id); return `
+      <label class="fr" data-g="x" data-n="${esc(String(a.nome).toLowerCase())}" style="display:flex;align-items:center;gap:10px;padding:9px 2px;border-bottom:1px solid var(--line);cursor:pointer">
+        <input type="checkbox" ${on ? "checked" : ""} onchange="setAssegnaChk('${a.id}',this.checked,'${g}')" style="width:19px;height:19px;flex:none">
+        <span style="flex:1">${esc(a.nome)}${haPers(a.id) ? ' <span class="et" style="margin:0">· ha un programma personale</span>' : ""}</span></label>`; }).join("");
+  const f = document.querySelector("#velo .foglio"), top = f ? f.scrollTop : 0;
+  mostraFoglio(`
+    <div class="foglio-top"><h3>Chi segue il madre</h3>
+      <button class="chiudi" onclick="chiudiChiSegue()" aria-label="Chiudi">✕</button></div>
+    <p class="et" style="margin-bottom:8px"><b>${nomeG}</b> · <b id="csConta">${nAss}</b> su ${atl.length} lo seguono. Togli la spunta a chi NON deve seguirlo (programma su misura, infortunato…): senza spunta non vede sedute finché non la rimetti.</p>
+    <input id="csCerca" placeholder="🔍 Cerca un nome" oninput="_filtraNomi('csLista',this.value)" style="margin-bottom:6px">
+    <div style="display:flex;gap:8px;margin-bottom:4px">
+      <button class="btn btn-2" style="width:auto;padding:6px 12px;font-size:12px" onclick="assegnaTutti('${g}',true)">☑ Tutti</button>
+      <button class="btn btn-2" style="width:auto;padding:6px 12px;font-size:12px" onclick="assegnaTutti('${g}',false)">☐ Nessuno</button></div>
+    <div id="csLista">${righe || '<p class="et">Nessun atleta in questo gruppo.</p>'}</div>
+    <button class="btn" style="margin-top:12px" onclick="chiudiChiSegue()">✓ Fatto</button>`);
+  const f2 = document.querySelector("#velo .foglio"); if (f2) f2.scrollTop = top;
+}
+function setAssegnaChk(id, on, g) {
+  DEMO.programmaAssegnato = DEMO.programmaAssegnato || {};
+  DEMO.programmaAssegnato[id] = !!on;
+  if (typeof salvaCustom === "function") salvaCustom();
+  const atl = (typeof atletiDelGruppo === "function") ? atletiDelGruppo(g) : [];
+  const el = document.getElementById("csConta"); if (el) el.textContent = atl.filter(a => programmaAssegnatoA(a.id)).length;
+}
+function assegnaTutti(g, on) {
+  const atl = (typeof atletiDelGruppo === "function") ? atletiDelGruppo(g) : [];
+  if (!on && atl.length && typeof confirm === "function" && !confirm(`Togliere il programma madre a tutti i ${atl.length} atleti del gruppo?\nNon vedranno sedute finché non rimetti la spunta.`)) return;
+  DEMO.programmaAssegnato = DEMO.programmaAssegnato || {};
+  atl.forEach(a => { DEMO.programmaAssegnato[a.id] = !!on; });
+  if (typeof salvaCustom === "function") salvaCustom();
+  apriChiSegue(g);
+}
+function chiudiChiSegue() { chiudiScheda(); disegna(); }
 
 function contaProgrammate(atleta, fromISO, toISO) {
   let n = 0, guard = 0;

@@ -45,22 +45,56 @@ function _gateProgAtleta(tipo) {
     <p class="et" style="margin:8px 0 0">Per cambiarlo <b>solo per ${a.nome}</b> (aggiungere giorni, scegliere esercizi, ecc.) crea un <b>programma personale</b>: parte da una copia dell'attuale madre e le modifiche <b>non toccano gli altri</b>. Una volta dentro, puoi anche <b>copiare un mesociclo da un altro atleta</b> (scegli atleta e mesociclo).</p>
     <button class="btn" style="margin-top:10px" onclick="creaProgAtletaTipo('${tipo}')">✎ Crea programma personale per ${a.nome}</button></div>`;
 }
+// in cima a ogni editor di programma: 1) madre o singolo atleta  2) gruppo  3) chi lo segue (finestra coi nomi)
 function selettoreProgGruppo() {
   const atl = S.progAtleta ? DEMO.atleti.find(x => x.id === S.progAtleta) : null;
-  const grpNome = (GRUPPI_PROG.find(x => x[0] === (S.progGruppo || "vel")) || [])[1] || "";
-  const opts = `<option value="">🎯 Madre del gruppo (tutti col flag)</option>` + DEMO.atleti.map(a => `<option value="${a.id}" ${S.progAtleta === a.id ? "selected" : ""}>👤 ${a.nome}</option>`).join("");
-  const sel = `<div class="card" style="border-color:var(--blu)">
-    <label class="lab">Programma per</label>
-    <select onchange="setProgAtleta(this.value)" style="margin-top:6px">${opts}</select>`;
+  const gk = S.progGruppo || "vel";
+  const grpNome = (GRUPPI_PROG.find(x => x[0] === gk) || [])[1] || "";
+  const seg = `<div class="segm" style="margin-top:6px">
+      <button class="${atl ? "" : "on"}" onclick="setProgAtleta('')">🎯 Programma madre</button>
+      <button class="${atl ? "on" : ""}" onclick="apriSceltaAtletaProg()">👤 Singolo atleta</button></div>`;
   if (atl) {
     const tipo = S.vista === "palestra" ? "palestra" : "pista";
     const ha = tipo === "palestra" ? (DEMO.palAtleta && DEMO.palAtleta[atl.id]) : (DEMO.pistaAtleta && DEMO.pistaAtleta[atl.id]);
-    return sel + `<p class="et" style="margin-top:8px;color:var(--blu)"><b>Stai programmando SOLO per ${atl.nome}</b> (${grpNome}) · ${tipo}. Gli altri NON cambiano.</p>
+    return `<div class="card" style="border-color:var(--blu)">
+      <label class="lab">Programma per</label>${seg}
+      <div style="display:flex;align-items:center;gap:10px;margin-top:12px;padding:10px 12px;border:1px solid var(--line2);border-radius:12px;background:var(--card2)">
+        <div style="flex:1;min-width:0"><b style="font-size:15px">👤 ${escH(atl.nome)}</b><p class="et" style="margin:2px 0 0">${grpNome} · ${tipo} · ${ha ? "programma personale" : "segue il madre"}</p></div>
+        <button class="btn btn-2" style="width:auto;padding:7px 12px;font-size:13px;flex:none" onclick="apriSceltaAtletaProg()">Cambia ›</button></div>
+      <p class="et" style="margin-top:8px;color:var(--blu)"><b>Stai programmando SOLO per ${escH(atl.nome)}</b>. Gli altri NON cambiano.</p>
       ${ha ? `<button class="btn btn-2" style="width:auto;padding:7px 12px;margin-top:6px" onclick="rimuoviProgAtletaTipo('${tipo}')">↺ Torna a far seguire il madre</button>` : ""}</div>`;
   }
-  return sel + `<label class="lab" style="display:block;margin-top:12px">Gruppo (madre)</label>
-    <select onchange="setProgGruppo(this.value)" style="margin-top:6px">${GRUPPI_PROG.map(([k, l]) => `<option value="${k}" ${S.progGruppo === k ? "selected" : ""}>${l}</option>`).join("")}</select>
-    <p class="et" style="margin-top:8px">Programma <b>madre</b> dei <b>${grpNome}</b>: va agli atleti col flag qui sotto.</p></div>${typeof _barraProgrammaMadre === "function" ? _barraProgrammaMadre(S.progGruppo || "vel") : ""}`;
+  const grpBtn = GRUPPI_PROG.map(([k, l]) => `<button class="${gk === k ? "on" : ""}" onclick="setProgGruppo('${k}')">${l}</button>`).join("");
+  return `<div class="card" style="border-color:var(--blu)">
+    <label class="lab">Programma per</label>${seg}
+    <label class="lab" style="display:block;margin-top:12px">Gruppo</label>
+    <div class="segm segm-wrap" style="margin-top:6px">${grpBtn}</div>
+    ${typeof _barraProgrammaMadre === "function" ? _barraProgrammaMadre(gk) : ""}
+  </div>`;
+}
+// finestra per scegliere il singolo atleta (cerca per nome, divisi per gruppo): niente elenco lunghissimo in pagina
+function apriSceltaAtletaProg() {
+  const tipo = S.vista === "palestra" ? "palestra" : "pista";
+  const haPers = id => tipo === "palestra" ? !!(DEMO.palAtleta && DEMO.palAtleta[id]) : !!(DEMO.pistaAtleta && DEMO.pistaAtleta[id]);
+  const gruppi = GRUPPI_PROG.map(([k, l]) => [k, l, DEMO.atleti.filter(a => (typeof gruppoDi === "function" ? gruppoDi(a) : "vel") === k).sort((x, y) => String(x.nome).localeCompare(String(y.nome)))]).filter(x => x[2].length);
+  const righe = gruppi.map(([k, l, arr]) => `<p class="et fh" data-h="${k}" style="margin:12px 0 4px;color:var(--txt3);font-weight:600">${l} (${arr.length})</p>` + arr.map(a => `
+      <div class="riga tocca fr" data-g="${k}" data-n="${escH(String(a.nome).toLowerCase())}" onclick="chiudiScheda();setProgAtleta('${a.id}')" style="${S.progAtleta === a.id ? "background:var(--blu-bg)" : ""}">
+        <span>${escH(a.nome)}${haPers(a.id) ? ' <span class="pill p-blu" style="font-size:10.5px;padding:1px 6px">personale</span>' : ""}${(typeof atletaEOnline === "function" && atletaEOnline(a)) ? ' <span class="et" style="margin:0">💻</span>' : ""}</span><span class="freccia">›</span></div>`).join("")).join("");
+  mostraFoglio(`
+    <div class="foglio-top"><h3>Programma per un atleta</h3>
+      <button class="chiudi" onclick="chiudiScheda()" aria-label="Chiudi">✕</button></div>
+    <p class="et" style="margin-bottom:8px">Scegli l'atleta: le modifiche valgono <b>solo per lui/lei</b> (programma personale ${tipo}), gli altri continuano col madre.</p>
+    <input id="saCerca" placeholder="🔍 Cerca un nome" oninput="_filtraNomi('saLista',this.value)" style="margin-bottom:4px">
+    <div id="saLista">${righe || '<p class="et">Nessun atleta.</p>'}</div>`);
+  setTimeout(() => { const i = document.getElementById("saCerca"); if (i && window.innerWidth > 700) i.focus(); }, 50);
+}
+// filtro per nome dentro una finestra (righe .fr con data-n; titoli di gruppo .fh nascosti se il gruppo è vuoto)
+function _filtraNomi(contId, q) {
+  q = String(q || "").trim().toLowerCase();
+  const box = document.getElementById(contId); if (!box) return;
+  const vis = {};
+  box.querySelectorAll(".fr").forEach(r => { const ok = !q || r.dataset.n.indexOf(q) >= 0; r.style.display = ok ? "" : "none"; if (ok) vis[r.dataset.g] = 1; });
+  box.querySelectorAll(".fh").forEach(h => { h.style.display = vis[h.dataset.h] ? "" : "none"; });
 }
 const $ = (id) => document.getElementById(id);
 // ESCAPE HTML per QUALSIASI testo scritto da utenti (note, nomi, esercizi…) prima di metterlo in innerHTML:

@@ -425,8 +425,7 @@ function vistaProgrammaPalestra() {
   const tabGiorno = tabGiorniPal(m);
 
   const testaGiorno = `<div class="card">
-      <label class="lab">Giorno della settimana</label>
-      <select onchange="setPalGiorno('giornoSett',this.value)" style="margin-top:6px"><option value="">—</option>${optSel(g.giornoSett, ["lun", "mar", "mer", "gio", "ven", "sab", "dom"])}</select>
+      ${_selGiornoSett(m.giorni, S.palGiorno, "setPalGiorno")}
       <label class="lab" style="display:block;margin-top:12px">Riscaldamento</label>
       <button class="btn btn-2" style="margin-top:6px;text-align:left" onclick="apriRiscPista()">${riscRiassunto(g)}</button>
       <label class="lab" style="display:block;margin-top:12px">Pliometria / policoncorrenza</label>

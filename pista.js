@@ -129,13 +129,34 @@ function _trailGiornoHTML(g) {
   </div>`;
 }
 
-// riscaldamento del giorno: 4 tipi (attivazione/mobilità/andature/ostacoli), ognuno on/off + protocollo scelto
+// riscaldamento del giorno: 4 COLONNE (mobilità / attivazione / andature / ostacoli) nell'ordine scelto dal coach.
+// g.risc = { ordine: [k, ...], mobilita: { on, prot, voci: [...] }, ... }
+//   voci = esercizi del giorno, nell'ordine in cui si fanno · prot = routine salvata da cui vengono (se non modificata).
+//   Dati vecchi (senza voci): gli esercizi si leggono dalla routine «prot», come prima.
 const RISC_TIPI_PISTA = [["attivazione", "Attivazione"], ["mobilita", "Mobilità"], ["andature", "Andature"], ["ostacoli", "Ostacoli"]];
+const RISC_ORDINE_DEF = ["mobilita", "attivazione", "andature", "ostacoli"];
+const RISC_ICONA = { mobilita: "🧘", attivazione: "🔥", andature: "🏃", ostacoli: "🚧" };
+function _riscLab(k) { const x = RISC_TIPI_PISTA.find(t => t[0] === k); return x ? x[1] : k; }
 function riscInit(g) {
   if (!g.risc) g.risc = {};
   RISC_TIPI_PISTA.forEach(([k]) => { if (!g.risc[k]) g.risc[k] = { on: false, prot: "" }; });
   return g.risc;
 }
+// ordine delle colonne del giorno (default: mobilità → attivazione → andature → ostacoli)
+function riscOrdine(g) {
+  const ok = k => RISC_TIPI_PISTA.some(t => t[0] === k);
+  const o = (g && g.risc && Array.isArray(g.risc.ordine)) ? g.risc.ordine.filter((k, i, a) => ok(k) && a.indexOf(k) === i) : [];
+  RISC_ORDINE_DEF.forEach(k => { if (o.indexOf(k) < 0) o.push(k); });
+  return o;
+}
+// esercizi di una colonna: quelli scritti nel giorno; per i dati vecchi quelli della routine scelta
+function riscVoci(g, k) {
+  const c = g && g.risc && g.risc[k];
+  if (!c || !c.on) return [];
+  if (Array.isArray(c.voci)) return c.voci;
+  return (c.prot && DEMO.schede && Array.isArray(DEMO.schede[c.prot])) ? DEMO.schede[c.prot] : [];
+}
+function _riscNomeCol(c, k) { return (c && c.prot) || _riscLab(k); }
 function routineDiTipo(label) {
   const st = DEMO.schedeTipo || {};
   return Object.keys(DEMO.schede || {}).filter(n => (st[n] || "") === label);
@@ -147,37 +168,225 @@ function riscGiorno() {
     return palestraInit().mesocicli[S.palMeso].giorni[S.palGiorno];
   return giornoCorrente();
 }
+function _salvaRisc() { if (typeof salvaCustom === "function") salvaCustom(); }
+// ridisegna il foglio tenendo la posizione di scorrimento (lista lunga di esercizi)
+function _foglioRidisegna(html, inCima) {
+  const f = document.querySelector("#velo .foglio"), top = f ? f.scrollTop : 0;
+  mostraFoglio(html);
+  const f2 = document.querySelector("#velo .foglio");
+  if (f2) f2.scrollTop = inCima ? 0 : top;
+}
 
-function apriRiscPista() {
+// ---- foglio: elenco delle 4 colonne (ordine + riassunto) oppure una colonna aperta ----
+function apriRiscPista(inCima) {
   const g = riscGiorno(), risc = riscInit(g);
-  const body = RISC_TIPI_PISTA.map(([k, label]) => {
-    const rs = routineDiTipo(label), on = risc[k].on;
-    return `<div style="padding:10px 0;border-bottom:1px solid var(--line)">
-      <label class="check"><input type="checkbox" ${on ? "checked" : ""} onchange="toggleRiscTipo('${k}',this.checked)"><span>${label}</span></label>
-      ${on ? (rs.length
-        ? `<select style="margin-top:8px" onchange="setRiscTipoProt('${k}',this.value)"><option value="">— scegli protocollo —</option>${rs.map(n => `<option ${risc[k].prot === n ? "selected" : ""}>${n}</option>`).join("")}</select>`
-        : `<p class="et" style="margin-top:6px">Nessun protocollo «${label}». Crealo in Programma → Riscaldamento scegliendo il tipo «${label}».</p>`) : ""}
+  if (S._riscCol && risc[S._riscCol]) { _foglioRidisegna(_riscColHTML(g, S._riscCol), inCima); return; }
+  S._riscCol = null;
+  const ord = riscOrdine(g);
+  const esc = v => (typeof escH === "function") ? escH(v) : String(v == null ? "" : v);
+  const btnFr = (on, txt, fn, tit) => `<button type="button" ${on ? `onclick="${fn}"` : "disabled"} title="${tit}" style="width:30px;height:26px;padding:0;border-radius:7px;border:1px solid var(--line2);background:var(--card2);color:var(--txt);font-size:12px;cursor:${on ? "pointer" : "default"};opacity:${on ? 1 : .3}">${txt}</button>`;
+  const cards = ord.map((k, i) => {
+    const c = risc[k], voci = riscVoci(g, k), n = voci.length;
+    const anteprima = n ? voci.slice(0, 3).map(esc).join(" · ") + (n > 3 ? ` · +${n - 3}` : "") : (c.on ? "solo il nome (nessun esercizio)" : "vuota: tocca per scegliere gli esercizi");
+    return `<div class="card" style="padding:10px 12px;margin-bottom:8px;display:flex;gap:10px;align-items:center${n ? ";border-color:rgba(77,154,255,.45)" : ""}">
+      <div style="display:flex;flex-direction:column;gap:4px">${btnFr(i > 0, "▲", `riscSpostaCol('${k}',-1)`, "Sposta prima")}${btnFr(i < ord.length - 1, "▼", `riscSpostaCol('${k}',1)`, "Sposta dopo")}</div>
+      <div style="flex:1;min-width:0;cursor:pointer" onclick="apriRiscCol('${k}')">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><b style="font-size:15px">${i + 1}. ${RISC_ICONA[k] || ""} ${_riscLab(k)}</b>
+          ${n ? `<span class="pill p-blu" style="font-size:11px;padding:1px 7px">${n} esercizi</span>` : ""}
+          ${c.prot ? `<span class="et" style="margin:0">routine «${esc(c.prot)}»</span>` : ""}</div>
+        <p class="et" style="margin:4px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${anteprima}</p>
+      </div>
+      <span class="freccia" style="cursor:pointer" onclick="apriRiscCol('${k}')">›</span>
     </div>`;
   }).join("");
-  mostraFoglio(`
+  _foglioRidisegna(`
     <div class="foglio-top"><h3>Riscaldamento del giorno</h3>
       <button class="chiudi" onclick="chiudiRiscPista()" aria-label="Chiudi">✕</button></div>
-    <p class="et" style="margin-bottom:4px">Spunta i tipi da includere e scegli il protocollo. Puoi combinarli come vuoi.</p>
-    ${body}`);
+    <p class="et" style="margin-bottom:10px">Tocca una colonna per scegliere gli esercizi (o caricare una routine salvata). Con <b>▲ ▼</b> decidi l'<b>ordine</b>: l'atleta parte dalla colonna n° 1. Le colonne vuote non compaiono.</p>
+    ${cards}
+    <button class="btn" style="margin-top:6px" onclick="chiudiRiscPista()">✓ Fatto</button>`, inCima);
 }
-function toggleRiscTipo(k, on) { riscInit(riscGiorno())[k].on = on; if (typeof salvaCustom === "function") salvaCustom(); apriRiscPista(); }
-function setRiscTipoProt(k, v) { riscInit(riscGiorno())[k].prot = v; if (typeof salvaCustom === "function") salvaCustom(); apriRiscPista(); }
-function chiudiRiscPista() { chiudiScheda(); disegna(); }
+function riscSpostaCol(k, d) {
+  const g = riscGiorno(), risc = riscInit(g), o = riscOrdine(g), i = o.indexOf(k), j = i + d;
+  if (i < 0 || j < 0 || j >= o.length) return;
+  o.splice(i, 1); o.splice(j, 0, k);
+  risc.ordine = o; _salvaRisc(); apriRiscPista();
+}
+function apriRiscCol(k) {
+  const g = riscGiorno(), c = riscInit(g)[k];
+  if (c && !Array.isArray(c.voci)) c.voci = riscVoci(g, k).slice();   // dati vecchi: copio gli esercizi della routine nel giorno
+  S._riscCol = k; S._riscQ = ""; S._riscQR = "";
+  apriRiscPista(true);
+}
+function riscTornaColonne() { S._riscCol = null; apriRiscPista(true); }
+function chiudiRiscPista() { S._riscCol = null; chiudiScheda(); disegna(); }
+
+// gruppi di esercizi della libreria per la colonna (+ quelli scritti a mano nelle routine salvate di quel tipo)
+function _riscGruppi(k) {
+  const lab = _riscLab(k);
+  let gr = [];
+  try { gr = (typeof eserciziTipo === "function" ? eserciziTipo(lab) : []) || []; } catch (e) { gr = []; }
+  const noti = {}; gr.forEach(x => (x.items || []).forEach(it => { noti[it.n] = 1; }));
+  const tuoi = [];
+  routineDiTipo(lab).forEach(n => (DEMO.schede[n] || []).forEach(v => { const s = String(v).trim(); if (s && !noti[s] && tuoi.indexOf(s) < 0) tuoi.push(s); }));
+  if (tuoi.length) gr = gr.concat([{ cat: "✍️ Scritti da te", items: tuoi.map(n => ({ n })) }]);
+  return gr;
+}
+// posizione "di categoria" (per le andature: mobility drills → basic taps → running drills → starting point)
+function _riscRank(k) {
+  const rank = {};
+  _riscGruppi(k).forEach((gr, ci) => (gr.items || []).forEach((it, ii) => { if (rank[it.n] === undefined) rank[it.n] = ci * 1000 + ii; }));
+  return v => { if (rank[v] !== undefined) return rank[v]; let b = 1e9; Object.keys(rank).forEach(n => { if (String(v).indexOf(n + " ") === 0 && rank[n] < b) b = rank[n]; }); return b; };
+}
+function _riscHa(voci, nome) { return voci.findIndex(v => v === nome || String(v).indexOf(nome + " ") === 0); }
+
+function _riscColHTML(g, k) {
+  const c = riscInit(g)[k], voci = Array.isArray(c.voci) ? c.voci : [], lab = _riscLab(k);
+  const esc = v => (typeof escH === "function") ? escH(v) : String(v == null ? "" : v);
+  const ej = v => (typeof escJ === "function") ? escJ(v) : String(v).replace(/'/g, "\\'");
+  const mini = "width:28px;height:28px;flex:none;padding:0;border-radius:7px;border:1px solid var(--line2);background:var(--card2);color:var(--txt);font-size:12px;cursor:pointer";
+  const righe = voci.map((v, i) => `<div style="display:flex;gap:6px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line)">
+      <span class="et" style="margin:0;width:20px;text-align:right;flex:none">${i + 1}.</span>
+      <input value="${esc(v)}" onchange="riscColSetVoce(${i},this.value)" title="Puoi aggiungere la dose, es. «2×10» o «20 m»" style="flex:1;min-width:0;padding:7px 9px">
+      <button type="button" style="${mini}${i ? "" : ";opacity:.3"}" ${i ? `onclick="riscColSposta(${i},-1)"` : "disabled"} title="Su">▲</button>
+      <button type="button" style="${mini}${i < voci.length - 1 ? "" : ";opacity:.3"}" ${i < voci.length - 1 ? `onclick="riscColSposta(${i},1)"` : "disabled"} title="Giù">▼</button>
+      <button class="chiudi" style="font-size:14px;flex:none" onclick="riscColTogli(${i})" aria-label="Togli">✕</button>
+    </div>`).join("");
+  // routine salvate di questo tipo (cerca per nome)
+  const st = DEMO.schedeTipo || {};
+  const rout = Object.keys(DEMO.schede || {}).filter(n => (st[n] || "") === lab || !st[n]);
+  const listaR = rout.map(n => `<div class="rfR" data-n="${esc(n.toLowerCase())}" style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line)">
+      <div style="flex:1;min-width:0"><b>${esc(n)}</b>${c.prot === n ? ' <span class="pill p-blu" style="font-size:10.5px;padding:1px 6px">in uso</span>' : ""}
+        <p class="et" style="margin:2px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${(DEMO.schede[n] || []).length} esercizi · ${(DEMO.schede[n] || []).slice(0, 3).map(esc).join(" · ")}</p></div>
+      <button class="btn btn-2" style="width:auto;padding:6px 12px;font-size:13px;flex:none" onclick="riscColCarica('${ej(n)}')">Carica</button>
+    </div>`).join("");
+  // libreria divisa per zona/categoria (tocca per aggiungere/togliere)
+  const gruppi = _riscGruppi(k), aperte = S._riscZone || {};
+  const zone = gruppi.map((gr, zi) => {
+    const scelti = gr.items.filter(it => _riscHa(voci, it.n) >= 0).length;
+    const op = !!aperte[k + "|" + gr.cat];
+    const items = gr.items.map(it => {
+      const on = _riscHa(voci, it.n) >= 0;
+      return `<div class="rfE" data-n="${esc(String(it.n).toLowerCase())}" onclick="riscColToggle('${ej(it.n)}')" style="display:flex;align-items:center;gap:10px;padding:8px 4px;border-bottom:1px solid var(--line);cursor:pointer${on ? ";background:var(--blu-bg)" : ""}">
+          <span style="font-size:16px;color:${on ? "var(--blu)" : "var(--txt3)"};flex:none">${on ? "☑" : "☐"}</span><span style="flex:1">${esc(it.n)}</span>${it.v ? '<span class="et" style="margin:0;flex:none">▶</span>' : ""}</div>`;
+    }).join("");
+    return `<div class="rfZ" data-z="${esc(String(gr.cat).toLowerCase())}" style="border:1px solid var(--line);border-radius:10px;margin-bottom:6px;overflow:hidden">
+      <div onclick="riscZona('${ej(k + "|" + gr.cat)}')" style="display:flex;align-items:center;gap:8px;padding:9px 10px;cursor:pointer;background:var(--card2)">
+        <span style="flex:none">${op ? "▾" : "▸"}</span><b style="flex:1;font-size:13.5px">${esc(gr.cat)}</b>
+        ${scelti ? `<span class="pill p-blu" style="font-size:10.5px;padding:1px 6px">${scelti} scelti</span>` : ""}<span class="et" style="margin:0">${gr.items.length}</span></div>
+      <div class="rfB" data-op="${op ? 1 : 0}" style="padding:0 8px;display:${op ? "block" : "none"}">${items}</div>
+    </div>`;
+  }).join("");
+  return `
+    <div class="foglio-top"><button class="chiudi" onclick="riscTornaColonne()" aria-label="Indietro">‹</button>
+      <h3 style="flex:1;text-align:center">${RISC_ICONA[k] || ""} ${lab}</h3>
+      <button class="chiudi" onclick="chiudiRiscPista()" aria-label="Chiudi">✕</button></div>
+
+    <div class="card" style="padding:10px 12px;margin-bottom:10px;border-color:rgba(77,154,255,.45)">
+      <p style="font-weight:600;margin:0 0 4px">Esercizi di oggi (${voci.length})${c.prot ? ` <span class="et" style="margin:0">· dalla routine «${esc(c.prot)}»</span>` : ""}</p>
+      ${voci.length ? righe : `<p class="et" style="margin:6px 0">Ancora nessun esercizio: sceglili dalla libreria qui sotto, carica una routine salvata o scrivili.</p>`}
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <input id="rcNuova" placeholder="Esercizio non in lista (scrivilo)" style="flex:1" onkeydown="if(event.key==='Enter'){riscColScrivi();}">
+        <button class="btn btn-2" style="width:auto;padding:0 16px" onclick="riscColScrivi()">＋</button></div>
+      ${voci.length ? `<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center">
+        <input id="rcNome" value="${esc(c.prot || "")}" placeholder="Nome routine (es. ${lab} sprint)" style="flex:1;min-width:150px">
+        <button class="btn btn-2" style="width:auto;padding:8px 12px" onclick="riscColSalvaRoutine()">💾 Salva routine</button></div>
+        <p class="et" style="margin:6px 0 0">Salvala con un nome: la ritrovi in «Routine salvate» e la carichi in un tocco negli altri giorni.</p>
+        <button class="btn btn-2" style="width:auto;padding:6px 11px;font-size:12px;margin-top:8px;color:var(--rosso);border-color:rgba(255,107,107,.4)" onclick="riscColSvuota()">🗑 Svuota colonna</button>` : ""}
+    </div>
+
+    <p style="font-weight:600;margin:4px 0 6px">📁 Routine salvate · ${lab} (${rout.length})</p>
+    ${rout.length ? `${rout.length > 4 ? `<input placeholder="🔍 Cerca una routine" value="${esc(S._riscQR || "")}" oninput="S._riscQR=this.value;_riscFiltraR(this.value)" style="margin-bottom:4px">` : ""}
+      <div id="rcRout">${listaR}</div>` : `<p class="et" style="margin:0 0 6px">Nessuna routine di ${lab.toLowerCase()} salvata: costruisci la colonna e premi «💾 Salva routine».</p>`}
+
+    <p style="font-weight:600;margin:16px 0 6px">📚 Libreria · ${lab} <span class="et" style="margin:0">(tocca per aggiungere/togliere)</span></p>
+    <input id="rcCerca" placeholder="🔍 Cerca un esercizio" value="${esc(S._riscQ || "")}" oninput="S._riscQ=this.value;_riscFiltra(this.value)" style="margin-bottom:8px">
+    <div id="rcLib">${zone || `<p class="et">Nessun esercizio in libreria per questo tipo: scrivili a mano.</p>`}</div>
+    <button class="btn" style="margin-top:12px" onclick="riscTornaColonne()">✓ Fatto · torna alle colonne</button>`;
+}
+// dopo il ridisegno: riapplica le ricerche scritte
+function _riscRiapplica() { if (S._riscQ) _riscFiltra(S._riscQ); if (S._riscQR) _riscFiltraR(S._riscQR); }
+function _riscFiltra(q) {
+  q = String(q || "").trim().toLowerCase();
+  document.querySelectorAll("#rcLib .rfZ").forEach(z => {
+    let vis = 0;
+    const zonaOk = !!q && (z.dataset.z || "").indexOf(q) >= 0;   // cerca anche per zona (es. «torac» → tutta la colonna toracica)
+    z.querySelectorAll(".rfE").forEach(e => { const ok = !q || zonaOk || e.dataset.n.indexOf(q) >= 0; e.style.display = ok ? "flex" : "none"; if (ok) vis++; });
+    const b = z.querySelector(".rfB");
+    z.style.display = (!q || vis) ? "" : "none";
+    if (b) b.style.display = q ? (vis ? "block" : "none") : (b.dataset.op === "1" ? "block" : "none");
+  });
+}
+function _riscFiltraR(q) {
+  q = String(q || "").trim().toLowerCase();
+  document.querySelectorAll("#rcRout .rfR").forEach(e => { e.style.display = (!q || e.dataset.n.indexOf(q) >= 0) ? "flex" : "none"; });
+}
+function _riscColCambia(azz) {   // dopo ogni modifica: aggiorna on/prot, salva, ridisegna
+  const g = riscGiorno(), c = riscInit(g)[S._riscCol];
+  if (!c) return;
+  c.voci = (c.voci || []).filter(v => String(v).trim());
+  c.on = c.voci.length > 0;
+  if (azz !== false) c.prot = "";   // modificata → non è più la routine salvata così com'è
+  _salvaRisc(); apriRiscPista(); _riscRiapplica();
+}
+function _riscColVoci() { const c = riscInit(riscGiorno())[S._riscCol]; if (!Array.isArray(c.voci)) c.voci = []; return c.voci; }
+function riscZona(key) { S._riscZone = S._riscZone || {}; S._riscZone[key] = !S._riscZone[key]; apriRiscPista(); _riscRiapplica(); }
+function riscColToggle(nome) {
+  const voci = _riscColVoci(), i = _riscHa(voci, nome);
+  if (i >= 0) voci.splice(i, 1);
+  else if (S._riscCol === "andature") {   // andature: entrano già al posto giusto (mobility drills → basic taps → running drills → starting point)
+    const rk = _riscRank("andature"), r = rk(nome), pos = voci.findIndex(v => rk(v) > r);
+    if (pos < 0) voci.push(nome); else voci.splice(pos, 0, nome);
+  } else voci.push(nome);
+  _riscColCambia();
+}
+function riscColScrivi() {
+  const el = document.getElementById("rcNuova"), v = ((el && el.value) || "").trim();
+  if (!v) return;
+  _riscColVoci().push(v); _riscColCambia();
+}
+function riscColSetVoce(i, v) { const voci = _riscColVoci(); if (i < 0 || i >= voci.length) return; voci[i] = String(v || "").trim(); _riscColCambia(); }
+function riscColSposta(i, d) { const voci = _riscColVoci(), j = i + d; if (j < 0 || j >= voci.length) return; const x = voci.splice(i, 1)[0]; voci.splice(j, 0, x); _riscColCambia(); }
+function riscColTogli(i) { const voci = _riscColVoci(); if (i < 0 || i >= voci.length) return; voci.splice(i, 1); _riscColCambia(); }
+function riscColSvuota() { if (typeof confirm === "function" && !confirm("Togliere tutti gli esercizi di questa colonna?")) return; const c = riscInit(riscGiorno())[S._riscCol]; c.voci = []; _riscColCambia(); }
+function riscColCarica(nome) {
+  const src = DEMO.schede && DEMO.schede[nome];
+  if (!Array.isArray(src)) return;
+  const c = riscInit(riscGiorno())[S._riscCol];
+  if ((c.voci || []).length && c.prot !== nome && typeof confirm === "function" && !confirm(`Sostituire i ${c.voci.length} esercizi di oggi con la routine «${nome}»?`)) return;
+  c.voci = src.slice(); c.prot = nome;
+  _riscColCambia(false);
+}
+function riscColSalvaRoutine() {
+  const k = S._riscCol, c = riscInit(riscGiorno())[k], voci = (c.voci || []).filter(v => String(v).trim());
+  const nome = (((document.getElementById("rcNome") || {}).value) || "").trim();
+  if (!voci.length) { alert("Aggiungi almeno un esercizio."); return; }
+  if (!nome) { alert("Scrivi il nome della routine."); return; }
+  DEMO.schede = DEMO.schede || {}; DEMO.schedeTipo = DEMO.schedeTipo || {};
+  if (DEMO.schede[nome] && c.prot !== nome && typeof confirm === "function" && !confirm(`Esiste già una routine chiamata «${nome}». Sostituirla?`)) return;
+  DEMO.schede[nome] = voci.slice();
+  DEMO.schedeTipo[nome] = _riscLab(k);
+  c.prot = nome;
+  _riscColCambia(false);
+  if (typeof alert === "function") alert(`✓ Routine «${nome}» salvata. La ritrovi qui in «Routine salvate» (e in Programma → Riscaldamento).`);
+}
+
 function riscRiassunto(g) {
-  const risc = riscInit(g);
-  const att = RISC_TIPI_PISTA.filter(([k]) => risc[k].on);
-  return att.length ? att.map(([k, label]) => `${label}${risc[k].prot ? " (" + risc[k].prot + ")" : ""}`).join(" · ") : "non impostato";
+  const risc = riscInit(g), esc = v => (typeof escH === "function") ? escH(v) : String(v == null ? "" : v);
+  const att = riscOrdine(g).filter(k => risc[k].on);
+  return att.length ? att.map(k => { const n = riscVoci(g, k).length; return `${_riscLab(k)}${risc[k].prot ? " (" + esc(risc[k].prot) + ")" : n ? " (" + n + ")" : ""}`; }).join(" → ") : "non impostato";
 }
-// nomi dei protocolli scelti dal coach → lista che l'atleta vede nella seduta (ogni voce apribile).
+// colonne attive del giorno → lista che l'atleta vede nella seduta (ogni voce apribile), nell'ordine scelto.
 // Vale per pista velocità, palestra, mezzofondo e lanci (stessa struttura g.risc).
 function riscLista(g) {
   const risc = (g && g.risc) || {};
-  return RISC_TIPI_PISTA.filter(([k]) => risc[k] && risc[k].on).map(([k, label]) => risc[k].prot || label);
+  return riscOrdine(g).filter(k => risc[k] && risc[k].on).map(k => _riscNomeCol(risc[k], k));
+}
+// esercizi di ogni colonna (per la seduta dell'atleta): { nome colonna: [esercizi] }
+function riscVociMap(g) {
+  const risc = (g && g.risc) || {}, out = {};
+  riscOrdine(g).forEach(k => { if (risc[k] && risc[k].on) out[_riscNomeCol(risc[k], k)] = riscVoci(g, k).slice(); });
+  return out;
 }
 
 // ---------- pliometria / policoncorrenza (dopo il riscaldamento) — condivisa vel + mezzo + lanci ----------
@@ -1360,6 +1569,22 @@ function copiaGiornoPista(targetIdx) {
 }
 
 // tab dei giorni (condivisa da pista velocità/lanci/mezzo): pulsanti + «＋» (fino a 5) + rimuovi il giorno corrente
+// giorno della settimana: 7 bottoni al centro. Sotto i giorni già usati da un altro «Giorno» del mesociclo compare G2, G3…
+const GG_SETT_BTN = [["lun", "Lun", "lunedì"], ["mar", "Mar", "martedì"], ["mer", "Mer", "mercoledì"], ["gio", "Gio", "giovedì"], ["ven", "Ven", "venerdì"], ["sab", "Sab", "sabato"], ["dom", "Dom", "domenica"]];
+function _selGiornoSett(giorni, idx, fn) {
+  giorni = giorni || [];
+  const val = (giorni[idx] && giorni[idx].giornoSett) || "";
+  const usati = {};
+  giorni.forEach((x, i) => { if (i !== idx && x && x.giornoSett) usati[x.giornoSett] = (usati[x.giornoSett] ? usati[x.giornoSett] + "·" : "G") + (i + 1); });
+  const btn = ([k, l]) => {
+    const on = val === k;
+    return `<button type="button" onclick="${fn}('giornoSett','${on ? "" : k}')" title="${on ? "Tocca di nuovo per togliere" : "Giorno " + (idx + 1) + " di " + k}" style="flex:1;max-width:52px;min-width:0;height:46px;padding:0;border-radius:10px;border:1px solid ${on ? "var(--blu)" : (usati[k] ? "var(--line2)" : "var(--line)")};background:${on ? "var(--blu)" : "var(--card2)"};color:${on ? "#fff" : "var(--txt)"};font-weight:700;font-size:13px;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.15">${l}${usati[k] ? `<span style="font-size:9.5px;font-weight:500;opacity:.7">${usati[k]}</span>` : ""}</button>`;
+  };
+  const nome = (GG_SETT_BTN.find(x => x[0] === val) || [])[2];
+  return `<label class="lab" style="display:block;text-align:center">Giorno della settimana</label>
+    <div style="display:flex;justify-content:center;gap:5px;margin-top:8px">${GG_SETT_BTN.map(btn).join("")}</div>
+    <p class="et" style="text-align:center;margin:6px 0 0">${nome ? `Il <b>Giorno ${idx + 1}</b> si fa di <b>${nome}</b>` : `Scegli in che giorno si fa il <b>Giorno ${idx + 1}</b>`}</p>`;
+}
 function tabGiorniPista(m) {
   const n = (m.giorni || []).length;
   const tabs = m.giorni.map((_, i) => `<button class="${i === S.pistaGiorno ? "on" : ""}" onclick="selGiorno(${i})">Giorno ${i + 1}</button>`).join("");
@@ -1455,8 +1680,7 @@ function vistaProgrammaPista() {
   const tabGiorno = tabGiorniPista(m);
 
   const testaGiorno = `<div class="card">
-      <label class="lab">Giorno della settimana</label>
-      <select onchange="setPistaGiorno('giornoSett',this.value)" style="margin-top:6px"><option value="">—</option>${optSel(g.giornoSett, ["lun", "mar", "mer", "gio", "ven", "sab", "dom"], false)}</select>
+      ${_selGiornoSett(m.giorni, S.pistaGiorno, "setPistaGiorno")}
       <label class="lab" style="display:block;margin-top:12px">Riscaldamento</label>
       <button class="btn btn-2" style="margin-top:6px;text-align:left" onclick="apriRiscPista()">${riscRiassunto(g)}</button>
       <label class="lab" style="display:block;margin-top:12px">Pliometria / policoncorrenza</label>

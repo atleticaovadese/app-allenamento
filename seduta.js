@@ -102,11 +102,17 @@ function _sovrapponiDati(s, d) {
 }
 
 // ---------- riscaldamento (comune) ----------
+// gli esercizi di ogni colonna arrivano dal giorno del programma (s.riscVoci); per le sedute vecchie dalla routine salvata
+let _RISC_SED = {};
+function _vociRisc(nome) { return (_RISC_SED[nome] && _RISC_SED[nome].length) ? _RISC_SED[nome] : ((DEMO.schede && DEMO.schede[nome]) || null); }
 function bloccoRiscaldamento(s) {
+  const mappa = s.riscVoci || {};
+  (s.riscaldamento || []).forEach(n => { if (Array.isArray(mappa[n])) _RISC_SED[n] = mappa[n]; });
   return `<div class="card">
     <p class="et">Riscaldamento</p>
-    ${s.riscaldamento.map(n => `<div class="riga tocca" onclick="apriScheda('${escJ(n)}')">
-        <span>${escH(n)}</span><span class="freccia">›</span></div>`).join("")}
+    ${s.riscaldamento.map((n, i) => { const v = Array.isArray(mappa[n]) ? mappa[n] : ((DEMO.schede && DEMO.schede[n]) || []);
+      return `<div class="riga tocca" onclick="apriScheda('${escJ(n)}')">
+        <span><span class="et" style="margin:0 4px 0 0">${i + 1}.</span>${escH(n)}${v.length ? `<span class="et" style="display:block;margin:2px 0 0">${v.length} esercizi</span>` : ""}</span><span class="freccia">›</span></div>`; }).join("")}
   </div>`;
 }
 function mostraFoglio(html) {
@@ -131,7 +137,7 @@ function segnaTestoSeduta(sid, campo, val) { const s = sedutaDaId(sid); s[campo]
 function chiudiScheda() { $("velo").classList.remove("on"); $("velo").innerHTML = ""; }
 
 function apriScheda(nome) {
-  const voci = DEMO.schede[nome] || ["(protocollo da compilare)"];
+  const voci = _vociRisc(nome) || ["(protocollo da compilare)"];
   mostraFoglio(`
     <div class="foglio-top"><h3>${escH(nome)}</h3>
       <button class="chiudi" onclick="chiudiScheda()" aria-label="Chiudi">✕</button></div>
@@ -141,7 +147,7 @@ function apriScheda(nome) {
 }
 
 function apriEsercizioInfo(prot, i) {
-  const voce = (DEMO.schede[prot] || [])[i] || "";
+  const voce = (_vociRisc(prot) || [])[i] || "";
   const nome = voce.replace(/\s+[×x]?\d.*$/i, "").trim() || voce;
   const lib = typeof cercaLibreria === "function" ? cercaLibreria(nome) : null;
   const emb = lib && lib.v && typeof ytEmbed === "function" ? ytEmbed(lib.v) : "";
