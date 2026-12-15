@@ -1956,7 +1956,12 @@ function salvaExtra() {
   const rpe = (e.rpe !== "" && e.rpe != null) ? Number(String(e.rpe).replace(",", ".")) : null;
   const disl = parseInt(String(e.dislivello).replace(/[^\d-]/g, ""));
   const dislivello = (!isNaN(disl) && disl >= 0) ? disl : null;   // metri D+ (facoltativo)
+  // controlli: km/metri scambiati o passo sbagliato davano durate di 10-20 ore → carico falsato
+  if (km > 100) { alert("Controlla i km: scrivi i chilometri (es. 12), non i metri."); return; }
+  if (passoSec && (passoSec < 150 || passoSec > 720)) { alert("Controlla il passo: minuti e secondi al km (es. 5 : 30)."); return; }
+  if (rpe != null && !isNaN(rpe) && !(rpe >= 1 && rpe <= 10)) { alert("L'RPE va da 1 a 10."); return; }
   const durata = passoSec ? Math.round(km * passoSec / 60) : null;   // minuti stimati (per il carico)
+  if (durata != null && durata > 300) { alert("Con questi km e questo passo la corsa durerebbe più di 5 ore: controlla i dati."); return; }
   const aid = (S.utente && S.utente.atletaId) || (typeof atletaCorrente === "function" && atletaCorrente() ? atletaCorrente().id : null);
   if (!aid) { alert("Atleta non trovato."); return; }
   if (typeof salvaExtraDB === "function") salvaExtraDB(aid, { km, passoSec, rpe: (rpe != null && !isNaN(rpe)) ? rpe : null, durata, note: e.note, dislivello, data: e.data || null });

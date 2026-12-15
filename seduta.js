@@ -791,7 +791,7 @@ async function chiudiSeduta(sid) {
   if (typeof atletaBloccato === "function" && atletaBloccato(aid)) { alert("🔒 Scheda dimostrativa in sola lettura: l'allenamento non viene salvato."); return; }
   if (s.durata === null || s.rpe === null) { alert("Scrivi durata e RPE prima di chiudere."); return; }
   if (!(s.rpe >= 1 && s.rpe <= 10)) { alert("L'RPE va da 1 a 10."); return; }
-  if (!(s.durata > 0 && s.durata <= 600)) { alert("Controlla la durata: va scritta in minuti (es. 90)."); return; }
+  if (!(s.durata > 0 && s.durata <= 300)) { alert("Controlla la durata: va scritta in minuti (es. 90), massimo 300."); return; }   // = limite del calcolo del carico
   // seduta GIÀ chiusa che l'atleta riapre e corregge: i registri in memoria li ha già → non duplicarli
   // (il salvataggio sul DB invece si rifà, così le correzioni arrivano al coach)
   const giaChiusa = !!s.chiusa;

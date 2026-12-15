@@ -969,6 +969,8 @@ function salvaExtraGen() {
   const rpe = (e.rpe !== "" && e.rpe != null) ? _exNum(e.rpe) : null;
   const aid = (S.utente && S.utente.atletaId) || (typeof atletaCorrente === "function" && atletaCorrente() ? atletaCorrente().id : null);
   if (!aid) { alert("Atleta non trovato."); return; }
+  if (durata != null && !(durata > 0 && durata <= 300)) { alert("Controlla la durata: in minuti (es. 45), massimo 300."); return; }
+  if (rpe != null && !(rpe >= 1 && rpe <= 10)) { alert("L'RPE va da 1 a 10."); return; }
   const ex = { ambito, durata, rpe, note: e.note, data: e.data || null };
   if (ambito === "palestra") {
     ex.esercizi = (e.eser || []).filter(x => (x.nome || "").trim()).map(x => ({ nome: x.nome.trim(), serie: _exInt(x.serie), rep: _exInt(x.rep), recupero: _recTxt(x.recMin, x.recSec), peso: _exNum(x.peso) }));
