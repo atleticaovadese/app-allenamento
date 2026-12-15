@@ -1017,57 +1017,86 @@ async function salvaExtraDB(atletaId, ex) {
   catch (e) { _codaAggiungi(payload); }
 }
 
-// carico reale dalle sedute svolte (sRPE = rpe × durata): ACWR + forma (TSB) per atleta.
-// Metodo EWMA (medie mobili esponenziali, Williams et al. 2017): rispetto alla media semplice smussa i
-// picchi di una singola seduta dura e tiene conto dei giorni di riposo → molti meno falsi "rischio alto".
-// Il rosso scatta solo quando i dati sono affidabili (~4 settimane e ≥6 sedute): m.acwrOk segnala questo
-// agli altri punti (alert notifiche e punteggio prontezza), così nessuno dei tre grida al lupo troppo presto.
+// ---------- CARICO (sRPE = RPE × minuti) → ACWR + forma (TSB) per atleta ----------
+// Durata massima credibile di una seduta: sopra è quasi sempre un errore di battitura (nel DB c'erano sedute da
+// 1008′, 5455′, 255833′…) che gonfiava il carico "abituale" per settimane → poi tutti risultavano "rossi".
+const DURATA_MAX_CARICO = 300;
+// carico di UNA seduta, o null se il dato non è credibile (RPE fuori 1-10, durata mancante o > 5 ore).
+// Non si inventa niente: niente "60′ × RPE 5" di riserva.
+function caricoSeduta(sv) {
+  if (!sv) return null;
+  const rpe = Number(sv.rpe), dur = Number(sv.durata_min);
+  if (!(rpe > 0 && rpe <= 10) || !(dur > 0 && dur <= DURATA_MAX_CARICO)) return null;
+  return rpe * dur;
+}
+// ACWR "a medie mobili" (Gabbett): carico degli ULTIMI 7 GIORNI ÷ media settimanale degli ultimi 28.
+// Prima si usava l'EWMA calcolata fino a oggi: ogni giorno di riposo la faceva crollare (la domenica fino a
+// 39 atleti su 50 "rossi") e un ACWR BASSO (< 0.8: scarico, pausa, sedute non segnate) veniva colorato come
+// "rischio alto". Ora: rosso SOLO per il picco (> 1.5), giallo 1.3–1.5, il carico basso è un'informazione.
+// L'EWMA resta solo per la FORMA (TSB = fitness − fatica), che per natura sale nei giorni di riposo.
 function ricalcolaCarico(svolte) {
-  const dayMs = 86400000, perA = {};
+  const dayMs = 86400000, perA = {}, dubbi = {};
   (svolte || []).forEach(sv => {
-    const load = (Number(sv.rpe) || 0) * (Number(sv.durata_min) || 0);
-    if (!load) return;
+    if (!sv || !sv.atleta_id || !sv.data) return;
+    if (sv.tipo === "gara" || sv.tipo === "fc" || (sv.dati && (sv.dati.gara || sv.dati.fc))) return;   // non sono allenamenti
+    const load = caricoSeduta(sv);
+    if (load == null) { if (Number(sv.durata_min) > DURATA_MAX_CARICO) dubbi[sv.atleta_id] = (dubbi[sv.atleta_id] || 0) + 1; return; }
     (perA[sv.atleta_id] = perA[sv.atleta_id] || []).push({ t: new Date(sv.data + "T00:00:00").getTime(), load });
   });
   const oggiMid = new Date(oggiISO() + "T00:00:00").getTime();
+  const r2 = x => Math.round(x * 100) / 100;
   Object.keys(perA).forEach(aid => {
-    const arr = perA[aid];
+    const arr = perA[aid].filter(x => !isNaN(x.t) && x.t <= oggiMid);   // sedute datate nel futuro: non contano
     const m = DEMO.mon[aid] = DEMO.mon[aid] || monDefault();
-    const firstT = Math.min.apply(null, arr.map(x => x.t));
-    const spanGiorni = Math.round((oggiMid - firstT) / dayMs);
-    const nSess = arr.length;
-    m.acwrOk = false;
+    m.acwrOk = false; m.caricoBasso = false; m.caricoFermo = null; m.caricoDubbi = dubbi[aid] || 0;
+    const nD = m.caricoDubbi;
+    const nota = () => nD ? ` ${nD} sedut${nD === 1 ? "a" : "e"} con durata oltre 5 ore ${nD === 1 ? "esclusa" : "escluse"} dal calcolo (probabile errore di battitura).` : "";
+    if (!arr.length) { m.acwr = "—"; m.forma = "—"; m.stato = "v"; m.caricoInfo = "In raccolta dati." + nota(); return; }
+    const firstT = Math.min.apply(null, arr.map(x => x.t)), lastT = Math.max.apply(null, arr.map(x => x.t));
+    const spanGiorni = Math.round((oggiMid - firstT) / dayMs), nSess = arr.length;
+    const fermo = Math.round((oggiMid - lastT) / dayMs);
     // servono almeno ~2 settimane e 3 sedute per dare anche solo un numero sensato
     if (spanGiorni < 14 || nSess < 3) {
       m.acwr = "—"; m.forma = "—"; m.stato = "v";
-      m.caricoInfo = "In raccolta dati: ACWR e forma diventano affidabili dopo ~4 settimane di allenamenti.";
+      m.caricoInfo = "In raccolta dati: ACWR e forma diventano affidabili dopo ~4 settimane di allenamenti." + nota();
       return;
     }
-    // carico giornaliero (somma dei sRPE del giorno), poi EWMA acuto (7 g) e cronico (28 g) fino a OGGI.
+    // FORMA (TSB): EWMA acuta (7 g) e cronica (28 g) fino a oggi
     const perDay = {};
     arr.forEach(x => { const d = Math.round((x.t - firstT) / dayMs); perDay[d] = (perDay[d] || 0) + x.load; });
-    const lastDay = Math.round((oggiMid - firstT) / dayMs);
-    const la = 2 / (7 + 1), lc = 2 / (28 + 1);   // costanti di decadimento (λ = 2/(N+1))
-    let ewA = 0, ewC = 0, seeded = false;
-    for (let d = 0; d <= lastDay; d++) {
-      const L = perDay[d] || 0;                   // giorno senza seduta = carico 0 (l'EWMA decade)
-      if (!seeded) { ewA = ewC = L; seeded = true; }
-      else { ewA = L * la + ewA * (1 - la); ewC = L * lc + ewC * (1 - lc); }
+    const la = 2 / (7 + 1), lc = 2 / (28 + 1);
+    let ewA = 0, ewC = 0;
+    for (let d = 0; d <= spanGiorni; d++) {
+      const L = perDay[d] || 0;
+      if (d === 0) { ewA = ewC = L; } else { ewA = L * la + ewA * (1 - la); ewC = L * lc + ewC * (1 - lc); }
     }
-    const acwr = ewC > 0 ? Math.round(ewA / ewC * 100) / 100 : null;
-    const tsb = Math.round((ewC - ewA) * 10) / 10;   // forma = fitness (cronico) − fatica (acuto)
-    if (acwr == null) { m.acwr = "—"; m.forma = "—"; m.stato = "v"; m.caricoInfo = "In raccolta dati."; return; }
-    m.acwr = String(acwr);
+    const tsb = Math.round((ewC - ewA) * 10) / 10;
     m.forma = (tsb >= 0 ? "+" : "") + tsb;
-    if (spanGiorni < 28 || nSess < 6) {
-      // numero mostrato ma NON affidabile: niente rosso finché il carico cronico non si è stabilizzato
-      m.stato = "v";
-      m.caricoInfo = "ACWR indicativo: diventa pienamente affidabile dopo ~4 settimane e almeno 6 sedute.";
-    } else {
-      m.acwrOk = true;
-      m.caricoInfo = "";
-      m.stato = (acwr > 1.5 || acwr < 0.8) ? "r" : (acwr > 1.3 ? "w" : "v");
+    // nessuna seduta da più di una settimana: il carico non si può valutare (non è "rischio")
+    if (fermo > 7) {
+      m.acwr = "—"; m.stato = "v"; m.caricoFermo = fermo;
+      m.caricoInfo = `Nessuna seduta con RPE segnata da ${fermo} giorni: carico non valutabile (pausa, infortunio o sedute non chiuse).` + nota();
+      return;
     }
+    // ACWR a medie mobili: ultimi 7 giorni (oggi compreso) ÷ (ultimi 28 giorni / 4)
+    const somma = n => arr.filter(x => x.t > oggiMid - n * dayMs).reduce((s, x) => s + x.load, 0);
+    const acuto = somma(7), cronico = somma(28) / 4;
+    const n28 = arr.filter(x => x.t > oggiMid - 28 * dayMs).length;
+    if (!(cronico > 0)) { m.acwr = "—"; m.stato = "v"; m.caricoInfo = "In raccolta dati." + nota(); return; }
+    const acwr = r2(acuto / cronico);
+    m.acwr = String(acwr);
+    if (spanGiorni < 28 || nSess < 6 || n28 < 4) {
+      // numero mostrato ma NON affidabile (poca storia o poche sedute nell'ultimo mese): niente colori
+      m.stato = "v";
+      m.caricoInfo = "ACWR indicativo: diventa affidabile dopo ~4 settimane e almeno 4 sedute nell'ultimo mese." + nota();
+      return;
+    }
+    m.acwrOk = true;
+    if (acwr > 1.5) { m.stato = "r"; m.caricoInfo = `Picco di carico: negli ultimi 7 giorni ${acwr.toFixed(2)} volte la media delle ultime 4 settimane. Rischio più alto: alleggerisci o aumenta più gradualmente.`; }
+    else if (acwr > 1.3) { m.stato = "w"; m.caricoInfo = `Carico in salita (ACWR ${acwr.toFixed(2)}): va bene, ma non aumentare ancora questa settimana.`; }
+    else if (acwr < 0.8) { m.stato = "v"; m.caricoBasso = true; m.caricoInfo = `Carico più basso del solito (ACWR ${acwr.toFixed(2)}): scarico, pausa o sedute non segnate. Non è un rischio; al rientro aumenta gradualmente.`; }
+    else { m.stato = "v"; m.caricoInfo = ""; }
+    m.caricoInfo = (m.caricoInfo + nota()).trim();
   });
 }
 

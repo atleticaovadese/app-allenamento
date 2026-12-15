@@ -165,7 +165,7 @@ function _scaricaBytes(nome, bytes) {
 // ---------- generatori fogli ----------
 function _num(v) { const n = parseFloat(String(v).replace(",", ".")); return isNaN(n) ? null : n; }
 function _sAder(v) { return v >= 85 ? 3 : v >= 70 ? 5 : 4; }
-function _sAcwr(v) { v = _num(v); return v == null ? 2 : (v >= 0.8 && v <= 1.3 ? 3 : (v > 1.3 && v <= 1.5 ? 5 : 4)); }
+function _sAcwr(v) { v = _num(v); return v == null ? 2 : (v >= 0.8 && v <= 1.3 ? 3 : (v <= 1.5 ? 5 : 4)); }   // rosso solo il picco > 1.5
 function _sPront(v) { v = _num(v); return v == null ? 2 : (v >= 3.5 ? 3 : v >= 2.5 ? 5 : 4); }
 function _atletiExport() { return (typeof ordinaAtleti === "function") ? ordinaAtleti() : (DEMO.atleti || []); }
 

@@ -53,7 +53,8 @@ const _REPORT_CSS = `
 `;
 
 function _rClsPront(v) { v = parseFloat(v); return isNaN(v) ? "" : (v >= 3.5 ? "g" : v >= 2.5 ? "y" : "r"); }
-function _rClsAcwr(v) { v = parseFloat(v); return isNaN(v) ? "" : (v >= 0.8 && v <= 1.3 ? "g" : (v > 1.3 && v <= 1.5 ? "y" : "r")); }
+// ACWR: verde 0.8–1.3 · giallo 1.3–1.5 · ROSSO solo il picco > 1.5. Il carico BASSO (< 0.8) è giallo, non rischio.
+function _rClsAcwr(v) { v = parseFloat(v); return isNaN(v) ? "" : (v >= 0.8 && v <= 1.3 ? "g" : (v <= 1.5 ? "y" : "r")); }
 function _rClsAder(v) { return v >= 85 ? "g" : v >= 70 ? "y" : "r"; }
 function _rDataL(v) { return typeof fmtDataAnno === "function" ? fmtDataAnno(v) : v; }
 
@@ -328,7 +329,7 @@ function _rExecSummary(a, id, m, ader) {
   const b = [];
   b.push({ lv: ader >= 85 ? "g" : ader >= 70 ? "y" : "r", t: `Aderenza <b>${ader}%</b>` });
   const ac = parseFloat(String(m.acwr).replace(",", "."));
-  if (!isNaN(ac)) b.push({ lv: (ac >= 0.8 && ac <= 1.3) ? "g" : (ac <= 1.5 ? "y" : "r"), t: `Carico ACWR <b>${ac.toFixed(2)}</b>${ac > 1.5 ? " (picco)" : ac < 0.8 ? " (basso)" : ""}` });
+  if (!isNaN(ac)) b.push({ lv: (ac >= 0.8 && ac <= 1.3) ? "g" : (ac <= 1.5 ? "y" : "r"), t: `Carico ACWR <b>${ac.toFixed(2)}</b>${ac > 1.5 ? " (picco)" : ac < 0.8 ? " (basso: scarico o pausa)" : ""}` });
   const storia = ((DEMO.diariStorico || {})[id] || []);
   const pr = storia.slice(0, 14).map(v => v.prontezza).filter(x => x != null);
   if (pr.length) { const mp = pr.reduce((s, x) => s + x, 0) / pr.length; b.push({ lv: mp >= 3.5 ? "g" : mp >= 2.5 ? "y" : "r", t: `Prontezza media <b>${mp.toFixed(1)}/5</b>` }); }
@@ -409,7 +410,7 @@ function _rCaricoTrend(id) {
   const isoL = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
   const lunDi = d => new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7));
   const byWeek = {};
-  sv.forEach(s => { const d = new Date(s.data + "T00:00:00"); if (isNaN(d)) return; const rpe = Number(s.rpe); if (!(rpe > 0)) return; const load = (Number(s.durata_min) || 60) * rpe; const key = isoL(lunDi(d)); byWeek[key] = (byWeek[key] || 0) + load; });
+  sv.forEach(s => { const d = new Date(s.data + "T00:00:00"); if (isNaN(d)) return; const load = (typeof caricoSeduta === "function") ? caricoSeduta(s) : null; if (load == null) return; const key = isoL(lunDi(d)); byWeek[key] = (byWeek[key] || 0) + load; });
   const chiavi = Object.keys(byWeek).sort();
   if (!chiavi.length) return "";
   const weeks = [];

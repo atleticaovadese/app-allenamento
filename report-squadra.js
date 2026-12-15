@@ -56,7 +56,10 @@ function _riepMesoDefault(liste) {
 }
 
 // ---------- condizione dell'atleta sul blocco (aderenza, carico, prontezza…) ----------
-function _riepCarico(s) { return (Number(s.durata_min) || 60) * (Number(s.rpe) || 5); }
+function _riepCarico(s) {   // stesso calcolo del semaforo: dati non credibili (durata > 5 h, RPE mancante) = 0
+  if (typeof caricoSeduta === "function") return caricoSeduta(s) || 0;
+  const r = Number(s.rpe), d = Number(s.durata_min); return (r > 0 && r <= 10 && d > 0 && d <= 300) ? r * d : 0;
+}
 function _riepAcwr(id, endISO) {
   const sv = ((DEMO.seduteSvolte || {})[id] || []).filter(s => s.tipo !== "extra" && s.data && s.data <= endISO);
   if (sv.length < 3) return null;

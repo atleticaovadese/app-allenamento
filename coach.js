@@ -519,7 +519,7 @@ function notificheCoach(includiVisti) {
       const ac = parseFloat(String(m.acwr).replace(",", "."));
       if (!isNaN(ac) && m.acwrOk) {   // solo se l'ACWR è affidabile (~4 settimane, ≥6 sedute): niente falsi allarmi
         if (ac > sog.acwrAlto) add(a, "acwr", "r", "", `ACWR alto ${ac.toFixed(2)}: picco di carico (rischio)`, "alto|" + sett());
-        else if (ac < 0.8) add(a, "acwr", "y", "", `ACWR basso ${ac.toFixed(2)}: carico giù / calo di condizione`, "basso|" + sett());
+        else if (ac < 0.8) add(a, "acwr", "y", "", `ACWR basso ${ac.toFixed(2)}: carico più basso del solito (scarico, pausa o sedute non segnate)`, "basso|" + sett());
       }
     }
     // sedute svolte recenti: sforzo altissimo (RPE > soglia) o lavoro NON completato (dal singolo esercizio/ripetuta)
@@ -1055,12 +1055,13 @@ function vistaCarico() {
         <div class="q"><div class="k">Forma (TSB)</div>
           <div class="v" style="color:${parseFloat(s.forma) >= 0 ? 'var(--verde)' : 'var(--giallo)'}">${s.forma}</div></div>
         <div class="q"><div class="k">Prontezza</div><div class="v" style="color:${colProntezza(s.prontezza)}">${s.prontezza}</div></div>
-      </div></div>`;
+      </div>
+      ${s.caricoInfo ? `<p class="et" style="margin:8px 0 0;color:${s.stato === "r" ? "var(--rosso)" : s.stato === "w" ? "var(--giallo)" : "var(--txt3)"}">${s.caricoInfo}</p>` : ""}</div>`;
   }).join("");
   return `<div class="card"><h3>Carico e forma</h3>
     <p class="et" style="margin-top:2px">ACWR, freschezza (TSB) e prontezza di ogni atleta ·
       <button class="link-indietro" onclick="vai('aiuto')">cosa vogliono dire ›</button></p>
-    <p class="et" style="margin-top:6px;color:var(--txt3)">Gli atleti con <b>«—»</b> sono in <b>raccolta dati</b>: con poche sedute l'ACWR sarebbe sempre ~4 e la forma molto negativa (artefatti). Diventano affidabili dopo <b>~4 settimane</b> di allenamenti.</p></div>
+    <p class="et" style="margin-top:6px;color:var(--txt3)"><b>ACWR</b> = carico degli ultimi 7 giorni ÷ media settimanale delle ultime 4. <b style="color:var(--rosso)">Rosso</b> solo per un picco (&gt; 1.5), <b style="color:var(--giallo)">giallo</b> tra 1.3 e 1.5. Un ACWR basso (scarico, pausa) non è un rischio. <b>«—»</b> = in raccolta dati (servono ~4 settimane) oppure nessuna seduta segnata da più di 7 giorni.</p></div>
     ${righe}`;
 }
 
