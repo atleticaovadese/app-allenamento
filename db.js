@@ -91,7 +91,8 @@ async function registraAtleta(email, password) {
   if (password.length < 6) { mostraErroreLogin("La password deve avere almeno 6 caratteri."); return; }
   mostraErroreLogin(""); const e = document.getElementById("loginErr"); if (e) e.style.display = "none";
   const btn = document.querySelector(".login .btn"); if (btn) { btn.textContent = "Registrazione…"; btn.disabled = true; }
-  const { data, error } = await sb.auth.signUp({ email: email.trim().toLowerCase(), password });
+  // il link di conferma riporta all'app (deve stare anche nei Redirect URLs di Supabase)
+  const { data, error } = await sb.auth.signUp({ email: email.trim().toLowerCase(), password, options: { emailRedirectTo: location.origin + location.pathname } });
   if (error) {
     if (btn) { btn.textContent = "Registrati"; btn.disabled = false; }
     const m = (error.message || "").toLowerCase();

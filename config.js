@@ -3,7 +3,7 @@
 const CONFIG = {
   nome: "Metis Performance",
   nomeBreve: "Metis",
-  versione: "3.40 · 15 dic",
+  versione: "3.41 · 15 dic",
 
   // Soglie per gli avvisi all'allenatore (decise con l'utente)
   soglie: {
