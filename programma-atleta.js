@@ -309,9 +309,11 @@ function _progPista(atleta) {
   // programma PERSONALE dell'atleta (se creato) → ha la precedenza sul madre e sul flag
   if (atleta && DEMO.pistaAtleta && DEMO.pistaAtleta[atleta.id] && (DEMO.pistaAtleta[atleta.id].mesocicli || []).length) return DEMO.pistaAtleta[atleta.id];
   if (atleta && !programmaAssegnatoA(atleta.id)) return _progVuoto();
+  if (atletaSoloPalestra(atleta)) return _progVuoto();   // «Solo palestra»: dal madre prende SOLO la palestra, mai la pista
   const g = (atleta && typeof gruppoDi === "function") ? gruppoDi(atleta) : "vel";
   return pistaDi(g);
 }
+function atletaSoloPalestra(a) { return !!(a && String(a.disciplina || "").toLowerCase() === "palestra"); }
 function _progPal(atleta) {
   if (typeof palDi !== "function") return DEMO.palestra;
   if (atleta && DEMO.palAtleta && DEMO.palAtleta[atleta.id] && (DEMO.palAtleta[atleta.id].mesocicli || []).length) return DEMO.palAtleta[atleta.id];

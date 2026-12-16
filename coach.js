@@ -128,6 +128,7 @@ function vistaOggiCoach() {
   if (!online) lista.forEach(a => {
     const diffs = [];
     [["pista", madreP], ["palestra", madreG]].forEach(([tipo, madre]) => {
+      if (tipo === "pista" && typeof atletaSoloPalestra === "function" && atletaSoloPalestra(a)) return;   // solo palestra: la pista non lo riguarda
       const atlR = (typeof righeGiornoAtleta === "function") ? righeGiornoAtleta(a, oggi, tipo) : [];
       const aTxt = _rowsTxt(atlR, tipo), mTxt = _rowsTxt(madre && madre.righe, tipo);
       if (JSON.stringify(aTxt) === JSON.stringify(mTxt)) return;   // identico al madre → non è "diverso"
@@ -180,8 +181,13 @@ function vistaOggiCoach() {
     ? `<p class="sez">Allenamenti in più · ${extraOggi.length}</p>${extraOggi.map(x => `<div class="card riga-a oggi-row" onclick="apriAtleta('${x.a.id}')">${av(x.a.nome)}<div style="flex:1;min-width:0"><h3 style="margin:0">${esc(x.a.nome)}</h3><p class="et" style="margin-top:2px;color:var(--verde)">${x.extra.map(sv => { const inf = (typeof _extraInfo === "function") ? _extraInfo(sv) : { icona: "➕", titolo: "In più" }; return inf.icona + " " + inf.titolo; }).join(" · ")}</p></div><span class="freccia">›</span></div>`).join("")}`
     : "";
 
+  const nRiep = (typeof _riepNChiuse === "function") ? _riepNChiuse(g) : 0;
+  const ieriRiep = (typeof giornoRiepilogo === "function") && giornoRiepilogo() !== oggi;
+  const btnRiep = `<button class="btn btn-2" style="margin-bottom:11px;display:flex;align-items:center;gap:12px;text-align:left;border-color:var(--blu)" onclick="apriRiepOggi('${g}')">
+      <span style="font-size:24px">📋</span><span style="flex:1"><b style="font-size:15px">Riepilogo ${ieriRiep ? "di ieri" : "di oggi"}</b><br><span class="et" style="margin:0">tempi, esercizi e RPE di chi ha chiuso · ${nRiep} sedut${nRiep === 1 ? "a" : "e"}</span></span><span class="freccia">›</span></button>`;
   return `${(typeof chipsGruppi === "function") ? chipsGruppi() : ""}
   ${hero}
+  ${btnRiep}
   ${(g !== "online" && typeof avviaCronoLive === "function") ? `<button class="btn cl-start" onclick="avviaCronoLive()">⏱ Start allenamento · cronometro di gruppo</button>` : ""}
   ${daGestire.length
       ? `<p class="sez" style="color:var(--rosso)">⚠️ Da gestire oggi · ${daGestire.length}</p>${daGestire.map(rigaGest).join("")}`
@@ -191,6 +197,142 @@ function vistaOggiCoach() {
   ${diarioHtml}
   ${extraHtml}
   ${madreHtml}`;
+}
+
+// ---------- RIEPILOGO DI OGGI (coach): tempi / esercizi + RPE di ogni atleta, a colpo d'occhio ----------
+// La "giornata" va dalle 7:00 alle 7:00 del giorno dopo: prima delle 7 si vede ancora ieri (chi chiude tardi la sera
+// resta nel riepilogo della sua giornata), alle 7 si azzera e si vedono solo gli allenamenti del nuovo giorno.
+const RIEP_ORA_CAMBIO = 7;
+function giornoRiepilogo() { const d = new Date(); if (d.getHours() < RIEP_ORA_CAMBIO) d.setDate(d.getDate() - 1); return isoDiData(d); }
+function _riepT(t) { const n = Number(t); if (t == null || t === "" || isNaN(n)) return ""; return (n >= 60 && typeof _mzMMSSc === "function") ? _mzMMSSc(n) : n.toFixed(2); }
+function _riepEsc(v) { return (typeof escH === "function") ? escH(v) : String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+// righe di una seduta di PISTA: { tit, val, rpe, nc, nota }
+function _riepRighePista(sv) {
+  const d = sv.dati || {}, out = [];
+  (d.elementi || []).forEach(e => {
+    if (!e) return;
+    let tit = "", val = "";
+    const cont = String(e.contenuto || "").trim();
+    if (e.seg) { const m = (e.misureSeg || []).filter(v => v != null); tit = `${cont || "Segment run"} ${e.segSec || "?"}s×${e.intervalli || m.length}`; val = m.length ? m.join(" · ") + " m" : ""; }
+    else if (e.fk) { const bl = (e.fkBlocchi || []).filter(b => b && b.metri != null); tit = cont || "Fartlek"; val = bl.length ? bl.reduce((a, b) => a + Number(b.metri), 0) + " m" : ""; }
+    else if (e.scala && Array.isArray(e.distanze)) {
+      const perD = {};
+      (e.tempi || []).forEach((t, i) => { if (t == null) return; const dd = Number(e.distanze[i]); (perD[dd] = perD[dd] || []).push(_riepT(t)); });
+      tit = cont || `${e.blocchi || ""}×(${(e.scala || []).join("-")}) m`;
+      val = Object.keys(perD).map(dd => `${dd} m: ${perD[dd].join(" · ")}`).join("  |  ");
+    }
+    else if (e.salti) { const f = (e.misureSalti || []).filter(v => v != null); tit = `🦘 ${cont || "Salti"} · ${e.ripetute || "?"} salti`; val = f.length ? f.map(v => Number(v).toFixed(2)).join(" · ") + " m" : ""; }
+    else if (Array.isArray(e.misure) && e.misure.length) { const f = e.misure.filter(v => v != null); tit = `${e.mezzo || cont || "Lanci"}${e.kg ? " " + e.kg + " kg" : ""}`; val = f.length ? f.map(v => Number(v).toFixed(2)).join(" · ") + " m" : ""; }
+    else if (e.min != null && Number(e.min) > 0) { tit = `${e.min}′ ${e.mezzo || cont || "corsa continua"}`; }
+    else {
+      const f = (e.tempi || []).filter(v => v != null);
+      const rd = (e.ripetute && e.distanza) ? `${e.ripetute}×${e.distanza} m` : (e.distanza ? e.distanza + " m" : "");
+      tit = [e.corsa ? "🏃 " + (e.mezzo || "Corsa") : (cont || e.mezzo || ""), rd].filter(Boolean).join(" ");
+      val = f.map(_riepT).join(" · ");
+    }
+    if (!tit && !val) return;
+    out.push({ tit, val, rpe: e.rpe, nc: e.nonCompletato ? `${e.serieFatte != null ? "fatte " + e.serieFatte + (e.repFatte != null ? "×" + e.repFatte : "") : ""}` : null, nota: e.notaAtleta || "" });
+  });
+  return out;
+}
+// righe di una seduta di PALESTRA
+function _riepRighePal(sv) {
+  const d = sv.dati || {};
+  return (d.esercizi || []).filter(x => x && x.nome).map(x => {
+    const pw = (x.pesoFatto != null && x.pesoFatto !== "") ? x.pesoFatto : x.peso;
+    const f = (x.vbt || []).filter(v => v != null), vmed = f.length ? f.reduce((s, v) => s + v, 0) / f.length : null;
+    const val = [`${x.serie || "?"}×${x.rep || "?"}`, pw ? `@${pw} kg` : "", vmed != null ? `VBT ${vmed.toFixed(2)}` : ""].filter(Boolean).join(" ");
+    return { tit: (x.ss ? "🔗" + x.ss + " " : "") + x.nome, val, rpe: x.rpe, nc: x.nonCompletato ? `${x.serieFatte != null ? "fatte " + x.serieFatte + (x.repFatte != null ? "×" + x.repFatte : "") : ""}` : null, nota: x.notaAtleta || "" };
+  });
+}
+function _riepColRpe(r) { const n = Number(r); return n >= 8 ? "var(--rosso)" : n >= 6 ? "var(--ambra,#e6a83c)" : "var(--verde)"; }
+// card di una seduta chiusa
+function _riepCard(a, sv, diario) {
+  const righe = sv.tipo === "palestra" ? _riepRighePal(sv) : _riepRighePista(sv);
+  const nota = String((sv.dati && sv.dati.notaSessione) || "").trim();
+  const nc = righe.filter(r => r.nc != null);
+  const fastSed = !!sv.fastidi, fastDia = !!(diario && diario.fastidi);
+  const allarme = fastSed || fastDia;
+  const flag = [fastSed ? `<span style="color:var(--rosso)">⚠ fastidio segnalato</span>` : "", (!fastSed && fastDia) ? `<span style="color:var(--rosso)">🩹 fastidio nel diario</span>` : "",
+    nc.length ? `<span style="color:var(--ambra,#e6a83c)">⛔ ${nc.length} non complet${nc.length === 1 ? "o" : "i"}</span>` : ""].filter(Boolean).join(" · ");
+  const linee = righe.map(r => `<div style="display:flex;gap:8px;align-items:baseline;padding:4px 0;border-top:1px solid var(--line)">
+      <div style="flex:1;min-width:0;line-height:1.35"><span style="color:var(--txt2);font-size:12.5px">${_riepEsc(r.tit)}</span>${r.val ? ` <b style="font-size:13.5px;font-variant-numeric:tabular-nums">${_riepEsc(r.val)}</b>` : ""}
+        ${r.nc != null ? `<span style="display:block;font-size:12px;color:var(--ambra,#e6a83c)">⛔ non completato${r.nc ? " (" + _riepEsc(r.nc) + ")" : ""}</span>` : ""}
+        ${r.nota ? `<span style="display:block;font-size:12px;color:var(--blu)">💬 ${_riepEsc(r.nota)}</span>` : ""}</div>
+      ${(r.rpe != null && r.rpe !== "") ? `<span style="flex:none;font-size:12px;color:${_riepColRpe(r.rpe)}">RPE ${_riepEsc(r.rpe)}</span>` : ""}</div>`).join("");
+  return `<div class="card" style="padding:10px 12px;margin-bottom:8px${allarme ? ";border-color:rgba(255,107,107,.6)" : nc.length ? ";border-color:rgba(240,168,60,.55)" : ""}">
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
+      <b style="flex:1;min-width:0;font-size:15px;cursor:pointer" onclick="chiudiScheda();apriAtleta('${a.id}')">${_riepEsc(a.nome)}${sv.giorno ? ` <span class="et" style="margin:0;font-weight:400">· g${sv.giorno}</span>` : ""}</b>
+      ${sv.rpe != null ? `<span style="flex:none;font-weight:700;color:${_riepColRpe(sv.rpe)}">RPE ${_riepEsc(sv.rpe)}</span>` : `<span class="et" style="margin:0">RPE —</span>`}
+      ${sv.durata_min ? `<span class="et" style="margin:0;flex:none">${_riepEsc(sv.durata_min)}′</span>` : ""}
+    </div>
+    ${flag ? `<p style="margin:0 0 4px;font-size:12.5px">${flag}</p>` : ""}
+    ${linee || `<p class="et" style="margin:0">Nessun tempo o esercizio segnato.</p>`}
+    ${nota ? `<div style="margin-top:6px;padding:6px 9px;border-radius:8px;background:var(--blu-bg);font-size:13px">💬 ${_riepEsc(nota)}</div>` : ""}
+  </div>`;
+}
+function apriRiepOggi(gk) {
+  const giorno = giornoRiepilogo(), oggi = oggiISO();
+  const gruppi = GRUPPI.map(x => [x[0], x[0] === "vel" ? "Velocità" : x[0] === "lanci" ? "Lanci" : "Mezzofondo"]);
+  if ((DEMO.atleti || []).some(a => atletaEOnline(a))) gruppi.push(["online", "💻 Online"]);
+  gk = gk || S._riepGr || S.gruppo || "vel";
+  if (!gruppi.some(x => x[0] === gk)) gk = "vel";
+  S._riepGr = gk;
+  const lista = atletiDelGruppo(gk).slice().sort((x, y) => String(x.nome).localeCompare(String(y.nome)));
+  const dati = lista.map(a => {
+    let prog = [];
+    try { prog = seduteDelGiorno(giorno, false, a) || []; } catch (e) { prog = []; }
+    const sv = ((DEMO.seduteSvolte || {})[a.id] || []).filter(s => s.data === giorno);
+    const diario = ((DEMO.diariStorico || {})[a.id] || []).find(v => v.data === giorno) || null;
+    const crono = ((DEMO.cronoDaConfermare || {})[a.id] || []).filter(c => c.data === giorno);
+    return { a, prog, sv: sv.filter(s => s.tipo !== "extra"), extra: sv.filter(s => s.tipo === "extra"), diario, crono };
+  });
+  const sez = [["pista", "🏃 Pista"], ["palestra", "🏋 Palestra"]].map(([tipo, lab]) => {
+    const fatti = [], daChiudere = [];
+    dati.forEach(x => {
+      x.sv.filter(s => s.tipo === tipo).forEach(s => fatti.push({ x, s }));
+      if (x.prog.some(p => p.tipo === tipo) && !x.sv.some(s => s.tipo === tipo)) daChiudere.push(x);
+    });
+    if (!fatti.length && !daChiudere.length) return "";
+    // prima chi ha un fastidio o qualcosa di non completato
+    const peso = f => (f.s.fastidi || (f.x.diario && f.x.diario.fastidi)) ? 0 : ((f.s.tipo === "palestra" ? _riepRighePal(f.s) : _riepRighePista(f.s)).some(r => r.nc != null) ? 1 : 2);
+    fatti.sort((p, q) => peso(p) - peso(q));
+    const chiudi = daChiudere.length ? `<div class="card" style="padding:10px 12px;margin-bottom:8px;border-style:dashed">
+        <p style="margin:0 0 6px;font-weight:600;color:var(--ambra,#e6a83c)">⏳ Non ancora chiuso · ${daChiudere.length}</p>
+        ${daChiudere.map(x => `<div style="padding:4px 0;border-top:1px solid var(--line)"><span style="cursor:pointer" onclick="chiudiScheda();apriAtleta('${x.a.id}')">${_riepEsc(x.a.nome)}</span>${x.diario && x.diario.fastidi ? ' <span style="color:var(--rosso);font-size:12.5px">🩹 fastidio nel diario</span>' : ""}
+          ${x.crono.filter(c => c.tipo === tipo).map(c => `<span style="display:block;font-size:12.5px;color:var(--txt2)">⏱ cronometro (da confermare): ${_riepEsc(c.contenuto ? c.contenuto + " " : "")}${c.distanza ? c.distanza + " m " : ""}<b>${(c.tempi || []).filter(t => t != null).map(_riepT).join(" · ")}</b></span>`).join("")}</div>`).join("")}
+      </div>` : "";
+    return `<p class="sez" style="margin-top:14px">${lab} · ${fatti.length} chius${fatti.length === 1 ? "o" : "i"}${daChiudere.length ? ` · ${daChiudere.length} da chiudere` : ""}</p>
+      ${fatti.map(f => _riepCard(f.x.a, f.s, f.x.diario)).join("")}${chiudi}`;
+  }).join("");
+  const extra = dati.filter(x => x.extra.length);
+  const extraHtml = extra.length ? `<p class="sez" style="margin-top:14px">➕ Allenamenti in più · ${extra.length}</p>
+    <div class="card" style="padding:10px 12px">${extra.map(x => x.extra.map(s => { const inf = (typeof _extraInfo === "function") ? _extraInfo(s) : { icona: "➕", titolo: "In più", riga: "" };
+      return `<div style="padding:4px 0;border-top:1px solid var(--line);font-size:13.5px"><b style="cursor:pointer" onclick="chiudiScheda();apriAtleta('${x.a.id}')">${_riepEsc(x.a.nome)}</b> · ${inf.icona} ${inf.titolo}${inf.riga ? ` <span class="et" style="margin:0">${inf.riga}</span>` : ""}${s.rpe != null ? ` · <span style="color:${_riepColRpe(s.rpe)}">RPE ${_riepEsc(s.rpe)}</span>` : ""}</div>`; }).join("")).join("")}</div>` : "";
+  const cap = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+  const etich = (typeof dataLunga === "function") ? cap(dataLunga(giorno)) : giorno;
+  const ieri = giorno !== oggi;
+  const f = document.querySelector("#velo .foglio"), top = f ? f.scrollTop : 0, stesso = S._riepAperto === gk;
+  mostraFoglio(`
+    <div class="foglio-top"><h3>📋 Riepilogo ${ieri ? "di ieri" : "di oggi"}</h3>
+      <button class="chiudi" onclick="chiudiRiepOggi()" aria-label="Chiudi">✕</button></div>
+    <p class="et" style="margin:0 0 8px">${etich} · ${ieri ? `fino alle ${RIEP_ORA_CAMBIO}:00 vedi ancora la giornata di ieri` : `si azzera domani alle ${RIEP_ORA_CAMBIO}:00`}</p>
+    <div class="segm segm-wrap" style="margin-bottom:6px">${gruppi.map(([k, l]) => `<button class="${k === gk ? "on" : ""}" onclick="apriRiepOggi('${k}')" style="min-width:90px">${l}</button>`).join("")}</div>
+    <button class="btn btn-2" style="width:auto;padding:6px 12px;font-size:12.5px" onclick="aggiornaRiepOggi()">${S._aggiornando ? "⏳ Aggiorno…" : "🔄 Aggiorna (tempi appena chiusi)"}</button>
+    ${sez || `<div class="card" style="margin-top:12px"><p class="et" style="margin:0">Nessun allenamento ${ieri ? "ieri" : "oggi"} per questo gruppo (né chiuso né in programma).</p></div>`}
+    ${extraHtml}`);
+  S._riepAperto = gk;
+  const f2 = document.querySelector("#velo .foglio"); if (f2 && stesso) f2.scrollTop = top;
+}
+async function aggiornaRiepOggi() {
+  if (typeof aggiornaDati === "function") { const p = aggiornaDati(); apriRiepOggi(); await p; }
+  if (document.getElementById("velo") && document.getElementById("velo").classList.contains("on")) apriRiepOggi();
+}
+function chiudiRiepOggi() { S._riepAperto = null; chiudiScheda(); }
+// numero di sedute chiuse nella giornata del riepilogo (per il bottone in «Oggi»)
+function _riepNChiuse(gk) {
+  const giorno = giornoRiepilogo();
+  return atletiDelGruppo(gk).reduce((n, a) => n + ((DEMO.seduteSvolte || {})[a.id] || []).filter(s => s.data === giorno && s.tipo !== "extra").length, 0);
 }
 
 // ---------- squadra (ingresso coach) ----------
@@ -251,9 +393,14 @@ function vistaNuovoAtleta() {
         oninput="S.nuovoAtleta.nome=this.value" style="margin-top:6px">
 
       <label class="lab" style="display:block;margin-top:12px">Disciplina (gruppo)</label>
-      <select onchange="S.nuovoAtleta.disciplina=this.value; S.nuovoAtleta.specialita=''; disegna()" style="margin-top:6px">
+      <select onchange="S.nuovoAtleta.disciplina=this.value; S.nuovoAtleta.specialita=''; if(this.value==='palestra'){S.nuovoAtleta.online=true;} disegna()" style="margin-top:6px">
         ${disc.map(([k, l]) => `<option value="${k}" ${a.disciplina === k ? "selected" : ""}>${l}</option>`).join("")}
       </select>
+      ${a.disciplina === "palestra" ? `<p class="et" style="margin-top:6px">🏋 <b>Solo palestra</b>: dal programma madre riceve solo le sedute di palestra, niente pista.</p>` : ""}
+      <label class="check" style="margin-top:10px">
+        <input type="checkbox" ${a.online ? "checked" : ""} onchange="S.nuovoAtleta.online=this.checked">
+        <span><b>💻 Atleta online</b> (lo segui da remoto): va nella scheda «Online», non tra i velocisti/lanciatori/mezzofondisti.</span>
+      </label>
 
       <div class="griglia2" style="margin-top:12px">
         <div><label class="lab">Specialità</label>
@@ -302,7 +449,11 @@ async function salvaNuovoAtleta() {
     categoria: (a.categoria || "").trim(), data_nascita: a.data_nascita || null, gamba_stacco: a.gamba_stacco || "",
     altezza_cm: a.altezza_cm ? Number(a.altezza_cm) : null, peso_kg: a.peso_kg ? Number(a.peso_kg) : null
   });
-  if (ok) { S.nuovoAtleta = null; S.vista = "atleti"; disegna(); window.scrollTo(0, 0); }
+  if (ok && a.online && typeof ok === "string") {   // flag «online» scelto nel modulo
+    DEMO.atletaOnline = DEMO.atletaOnline || {}; DEMO.atletaOnline[ok] = true;
+    if (typeof salvaCustom === "function") salvaCustom();
+  }
+  if (ok) { S.nuovoAtleta = null; S.vista = "atleti"; if (a.online) S.gruppo = "online"; disegna(); window.scrollTo(0, 0); }
   else if (btn) { btn.textContent = "Salva atleta"; btn.disabled = false; }
 }
 

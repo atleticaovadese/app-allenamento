@@ -1127,10 +1127,11 @@ async function creaAtleta(d) {
     }).select().single();
     if (error) { alert("Errore nel salvataggio: " + error.message); return false; }
     aggiungiAtletaLocale(data);
-  } else {
-    aggiungiAtletaLocale({ id: "loc" + Date.now(), ...d });
+    return data.id || true;   // id del nuovo atleta (serve per il flag «online»)
   }
-  return true;
+  const id = "loc" + Date.now();
+  aggiungiAtletaLocale({ id, ...d });
+  return id;
 }
 // imposta/aggiorna l'email di accesso di un atleta esistente (il coach la dà all'atleta per registrarsi)
 async function impostaEmailAtleta(atletaId, email) {
