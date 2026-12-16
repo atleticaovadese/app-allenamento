@@ -837,7 +837,7 @@ async function chiudiSeduta(sid) {
       Object.keys(perDist).forEach(dk => {
         const d = Number(dk), fatti = perDist[dk];
         const tmedio = fatti.reduce((a, b) => a + b, 0) / fatti.length;
-        registraPista(aid, d, tmedio, fatti.length * d, tmedio ? d / tmedio : null);
+        registraPista(aid, d, tmedio, fatti.length * d, tmedio ? d / tmedio : null, fatti);
         // miglior tempo della seduta su questa distanza → aggiorna PB in allenamento.
         // NON per il mezzofondo: le ripetute si corrono a ritmo prescritto (non al massimo) → eviterei falsi PB.
         if (!s.mezzo && typeof aggiornaPbAllenamento === "function") aggiornaPbAllenamento(aid, d + " m", Math.min(...fatti), s.dataISO);

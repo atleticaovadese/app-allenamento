@@ -556,9 +556,11 @@ function _generaSedutaPistaMezzo(g, giornoNum, settIdx, dataISO, meso, atleta, p
 
 // ---------- vista atleta: seduta pista mezzofondo (prescrizione da seguire a ritmo) ----------
 function volumePistaMezzo(s) {
+  if (typeof _fcApplicaContinui === "function") _fcApplicaContinui(s);   // corsa continua: km veri dall'orologio
   return (s.elementi || []).reduce((t, e) => {
     if (e.seg) return t + (e.misureSeg || []).reduce((a, b) => a + (Number(b) || 0), 0);
     if (e.fk) return t + (e.fkBlocchi || []).reduce((a, b) => a + (Number(b.metri) || 0), 0);
+    if (e.volFatto != null) return t + e.volFatto;
     return t + (e.volume || 0);
   }, 0);
 }
@@ -650,6 +652,7 @@ function segnaTempoMezzo(sid, eid, i, el) {
   if (typeof _avanzaCasella === "function") _avanzaCasella(el, disegna); else disegna();
 }
 function vistaPistaMezzo(s) {
+  if (typeof _fcApplicaContinui === "function") _fcApplicaContinui(s);
   return `${bloccoRiscaldamento(s)}
   ${typeof bloccoPliometria === "function" ? bloccoPliometria(s) : ""}
   ${typeof bloccoCore === "function" ? bloccoCore(s) : ""}
@@ -658,9 +661,10 @@ function vistaPistaMezzo(s) {
     if (e.seg) return _cardSegMezzo(s, e);   // SEGMENT RUN
     if (e.fk) return _cardFkMezzo(s, e);     // FARTLEK
     const cont = e.min != null;
-    const prescr = cont ? `${e.min}′ in continuo` : (e.set ? `${e.set.sets} × ${e.set.reps} × ${e.distanza} m` : `${e.ripetute} × ${e.distanza} m`);
+    const prescr = cont ? `${e.minFatti != null ? e.minFatti : e.min}′ in continuo${e.minFatti != null && e.minFatti !== Number(e.min) ? ` <span class="et" style="margin:0;font-weight:400">(previsti ${e.min}′)</span>` : ""}` : (e.set ? `${e.set.sets} × ${e.set.reps} × ${e.distanza} m` : `${e.ripetute} × ${e.distanza} m`);
     const tr = e.tempoRipSec != null ? _mzMMSS(e.tempoRipSec) : null;
-    const km = e.volume ? Math.round(e.volume / 100) / 10 : 0;
+    const volE = e.volFatto != null ? e.volFatto : (e.volume || 0);
+    const km = volE ? Math.round(volE / 100) / 10 : 0;
     // caselle per i tempi reali delle ripetute (mm:ss). Verde/rosso vs il tempo target a ripetuta.
     let bloccoTempi = "";
     if (e.tempi) {
@@ -690,7 +694,7 @@ function vistaPistaMezzo(s) {
         <span class="et" style="margin:0">${e.mezzo || ""}</span>
       </div>
       <p class="et" style="margin:4px 0 2px">ritmo <b>${e.ritmoKm}/km</b>${tr ? " · ~" + tr + " a ripetuta" : ""}${e.recupero ? " · rec " + e.recupero + (e.recuperoSerie ? " tra rip." : "") : ""}${e.recuperoSerie ? " · rec " + e.recuperoSerie + " tra serie" : ""}</p>
-      <p class="et" style="margin:0">volume ${(e.volume || 0).toLocaleString("it-IT")} m${km ? " · " + km + " km" : ""}</p>
+      <p class="et" style="margin:0">volume ${volE.toLocaleString("it-IT")} m${km ? " · " + String(km).replace(".", ",") + " km" : ""}</p>
       ${cont && typeof _fcContinuoRiga === "function" ? _fcContinuoRiga(s, e) : ""}
       ${e.contenuto ? `<p class="et" style="margin:6px 0 0">${e.contenuto}</p>` : ""}
       ${bloccoTempi}

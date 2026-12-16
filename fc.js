@@ -317,6 +317,7 @@ function caricaFcSeduta(input, sedId) {
     const ril = _fcRilevaRipetute(data, _fcRepTimes(s));   // a piena risoluzione, PRIMA di alleggerire
     data.rip = ril.rip; data.ripFonte = ril.fonte; data.nome = file.name;
     _fcDownsample(data, 600);
+    s._fcContD = undefined; if (typeof _fcApplicaContinui === "function") setTimeout(() => { _fcApplicaContinui(s); disegna(); }, 0);
     // durata della seduta: se non è ancora scritta la prendo dall'orologio (69'40 → 70)
     if (!s.chiusa && (s.durata == null || s.durata === "") && data.durataTot > 0) {
       const m = Math.round(data.durataTot / 60);
@@ -361,9 +362,10 @@ function _fcRipComplete(d, elementi) {
   });
 }
 // riassunto per il coach (riepilogo di oggi, lista sedute, monitoraggio): media delle ripetute e a che FC
-function _fcRiassunto(d, elementi) {
+function _fcRiassunto(d, elementi, soloDist) {
   if (!d || !d.points || !d.points.length) return null;
-  const rip = _fcRipComplete(d, elementi);
+  let rip = _fcRipComplete(d, elementi);
+  if (soloDist) rip = rip.filter(r => Number(r.dist) === Number(soloDist));
   const avg = a => { a = a.filter(x => x != null && isFinite(x)); return a.length ? a.reduce((x, y) => x + y, 0) / a.length : null; };
   const tempi = rip.map(r => { const e = elementi && elementi[r.ei]; const t = e && Array.isArray(e.tempi) ? Number(e.tempi[r.ri]) : NaN; return t > 0 ? t : r.dur; });
   const dists = rip.map(r => r.dist).filter((x, i, a) => a.indexOf(x) === i);
@@ -371,6 +373,7 @@ function _fcRiassunto(d, elementi) {
     n: rip.length, hrMax: d.hrMax, hrMedia: d.hrMedia, durataTot: d.durataTot,
     hrMedRip: avg(rip.map(r => r.hrMed)), hrPiccoMed: avg(rip.map(r => r.hrMax)),
     recMed: avg(rip.map(r => (r.hrMax != null && r.hrRec != null) ? r.hrMax - r.hrRec : null)),
+    hr1Med: avg(rip.map(r => r.hrRec)), hrRipMed: avg(rip.map(r => r.hrRecFine)), recTotMed: avg(rip.map(r => r.recTot)),
     dist: dists.length === 1 ? dists[0] : null, tMed: dists.length === 1 ? avg(tempi) : null,
     passoMed: avg(rip.map((r, i) => _fcPasso(tempi[i], r.dist)))
   };
@@ -382,7 +385,7 @@ function _fcRiassuntoTxt(d, elementi) {
     p.push(`${r.n} rip.${r.dist ? " da " + _fcMetri(r.dist) : ""}${r.tMed != null ? " · media <b>" + _fcDur(r.tMed) + "</b>" : ""}${r.passoMed != null ? " (" + _fcPassoTxt(r.passoMed) + ")" : ""}`);
     if (r.hrMedRip != null) p.push(`FC media rip. <b>${Math.round(r.hrMedRip)}</b>`);
     if (r.hrPiccoMed != null) p.push(`picco ${Math.round(r.hrPiccoMed)}`);
-    if (r.recMed != null) p.push(`rec. −${Math.round(r.recMed)} in 1′`);
+    if (r.hr1Med != null) p.push(`recupero: 1′ → ${Math.round(r.hr1Med)}${r.hrRipMed != null ? " · ripartenza → " + Math.round(r.hrRipMed) : ""}`);
   } else p.push(`FC media ${r.hrMedia != null ? r.hrMedia : "—"} · max ${r.hrMax != null ? r.hrMax : "—"}`);
   return "❤️ " + p.join(" · ");
 }
@@ -425,7 +428,27 @@ function _fcAbbinaContinui(s, d) {
   });
   return out;
 }
-function _fcTrattoTxt(b) { return `${_fcMMSS(b.durata)} · ${b.dist >= 1000 ? (b.dist / 1000).toFixed(2).replace(".", ",") + " km" : Math.round(b.dist) + " m"} · ${_fcPassoTxt(_fcPasso(b.durata, b.dist))}${b.hrMedia != null ? " · FC media " + b.hrMedia : ""}`; }
+function _fcKm(m) { return m >= 1000 ? (m / 1000).toFixed(2).replace(".", ",") + " km" : Math.round(m) + " m"; }
+// tratti continui per una seduta SALVATA (riepilogo / scheda coach): { ei: tratto }
+function _fcContinuiSv(aid, data, elementi) {
+  const d = _fcForDate(aid, data); if (!d || !d.points || !d.points.length) return {};
+  return _fcAbbinaContinui({ atletaId: aid, dataISO: data, elementi: elementi || [] }, d);
+}
+// righe "in continuo": quello che ha fatto DAVVERO secondo l'orologio → e.minFatti (min) ed e.volFatto (m).
+// Così "25′ in continuo" diventa "29′" e il volume (prima 0 senza ritmo) conta i km corsi. Se il file viene
+// tolto, si torna alla prescrizione. Ricalcolo solo se il file della data è cambiato.
+function _fcApplicaContinui(s) {
+  if (!s || s.tipo !== "pista" || !s.atletaId || !s.dataISO) return s;
+  const d = _fcForDate(s.atletaId, s.dataISO);
+  if (s._fcContD === (d || null)) return s;
+  s._fcContD = d || null;
+  (s.elementi || []).forEach(e => { if (e._fcCont) { delete e.minFatti; delete e.volFatto; delete e._fcCont; } });
+  if (!d || !d.points || !d.points.length) return s;
+  const m = _fcAbbinaContinui(s, d);
+  (s.elementi || []).forEach((e, ei) => { const b = m[ei]; if (b && b.dist > 0) { e.minFatti = Math.max(1, Math.round(b.durata / 60)); e.volFatto = Math.round(b.dist); e._fcCont = true; } });
+  return s;
+}
+function _fcTrattoTxt(b) { return `${_fcMMSS(b.durata)} · ${_fcKm(b.dist)} · ${_fcPassoTxt(_fcPasso(b.durata, b.dist))}${b.hrMedia != null ? " · FC media " + b.hrMedia : ""}`; }
 // riga "⌚ Orologio: …" sotto una riga in continuo della seduta di mezzofondo
 function _fcContinuoRiga(s, e) {
   if (!s || !e || !(Number(e.min) > 0)) return "";
@@ -508,8 +531,8 @@ function _fcSedutaBlocco(s, opts) {
   const recFuori = r => r.recPrev > 0 && r.recTot != null && Math.abs(r.recTot - r.recPrev) > Math.max(15, r.recPrev * 0.15);
   const righe = rip.map((r, i) => {
     const ta = tAtl(r), t = ta != null ? ta : r.dur, passo = _fcPasso(t, r.dist);
-    const rec1 = r.hrRec != null && r.hrMax != null ? `−${r.hrMax - r.hrRec} <span style="color:var(--txt3);font-size:11.5px">in 1′</span>` : "—";
-    const recF = r.recTot != null ? sub(`${_fcMin(r.recTot)}${r.hrRecFine != null ? " → " + r.hrRecFine : ""}`, recFuori(r) ? "var(--ambra,#e6a83c)" : null) : "";
+    const rec1 = r.hrRec != null ? `1′ → <b>${r.hrRec}</b>` : "—";
+    const recF = r.recTot != null && r.hrRecFine != null ? sub(`ripartenza ${_fcMin(r.recTot)} → ${r.hrRecFine}`, recFuori(r) ? "var(--ambra,#e6a83c)" : null) : "";
     return `<tr onclick="fcSedSel(${i})" style="cursor:pointer${i === sel ? ";background:rgba(77,154,255,.14)" : ""}">
       <td><b>R${i + 1}</b>${sub(_fcMetri(r.dist))}</td>
       <td class="pauto">${ta != null ? "<b>" + _fcDur(ta) + "</b>" : (r.dur != null ? "~" + _fcDur(r.dur) : "—")}${passo != null && r.dist >= 150 ? sub(_fcPassoTxt(passo)) : ""}</td>
@@ -521,8 +544,8 @@ function _fcSedutaBlocco(s, opts) {
     if (VA) return `<p class="et" style="margin:8px 0 0;line-height:1.55"><b>R${sel + 1} · ${_fcMetri(r.dist)}</b>${ta != null ? ` — tempo <b>${_fcDur(ta)}</b>` : ""}${r.dur != null ? ` (orologio ${_fcDur(r.dur)})` : ""}${passo != null && r.dist >= 150 ? ` · passo <b>${_fcPassoTxt(passo)}</b>` : ""}. FC da ${r.hrIni != null ? r.hrIni : "—"} a picco <b style="color:var(--rosso)">${r.hrMax != null ? r.hrMax : "—"}</b>.</p>`;
     const e = s.elementi && s.elementi[r.ei], obj = e && e.ritmoSecKm > 0 ? e.ritmoSecKm : null;
     let rec = "";
-    if (r.hrRec != null && r.hrMax != null) rec += ` Dopo 1′ di recupero è a <b>${r.hrRec}</b> (−${r.hrMax - r.hrRec} bpm)`;
-    if (r.recTot != null && r.hrRecFine != null && r.hrMax != null) rec += `${rec ? "," : " Recupero:"} a fine recupero (<b>${_fcMin(r.recTot)}</b>${r.recPrev > 0 ? ", previsto " + _fcMin(r.recPrev) : ""}) è a <b>${r.hrRecFine}</b> (−${r.hrMax - r.hrRecFine} bpm)`;
+    if (r.hrRec != null && r.hrMax != null) rec += ` Dopo 1′ di recupero è a <b>${r.hrRec}</b> (scesa di ${r.hrMax - r.hrRec} battiti dal picco)`;
+    if (r.recTot != null && r.hrRecFine != null && r.hrMax != null) rec += `${rec ? ";" : " Recupero:"} alla ripartenza, dopo <b>${_fcMin(r.recTot)}</b>${r.recPrev > 0 ? " (previsto " + _fcMin(r.recPrev) + ")" : ""}, è a <b>${r.hrRecFine}</b>`;
     if (rec) rec += ".";
     return `<p class="et" style="margin:8px 0 0;line-height:1.55"><b>R${sel + 1} · ${_fcMetri(r.dist)}</b>${ta != null ? ` — tempo <b>${_fcDur(ta)}</b>` : ""}${r.dur != null ? ` (orologio ${_fcDur(r.dur)})` : ""}${passo != null && r.dist >= 150 ? ` · passo <b>${_fcPassoTxt(passo)}</b>${obj ? " (obiettivo " + _fcPassoTxt(obj) + ")" : ""}` : ""}. FC${r.hrMed != null ? " media " + r.hrMed + "," : ""} da ${r.hrIni != null ? r.hrIni : "—"} a picco <b style="color:var(--rosso)">${r.hrMax != null ? r.hrMax : "—"}</b>${r.hrIni != null && r.hrMax != null ? ` (+${r.hrMax - r.hrIni} bpm)` : ""}.${rec}${recFuori(r) ? ` <span style="color:var(--ambra,#e6a83c)">Recupero diverso dal previsto.</span>` : ""}</p>`;
   })() : `<p class="et" style="margin:8px 0 0;color:var(--txt3)">Tocca una ripetuta per il dettaglio (passo${VA ? " e picco della FC" : ", picco FC e quanto scende nel recupero"}).</p>`;
@@ -531,10 +554,10 @@ function _fcSedutaBlocco(s, opts) {
   return `<div class="card" style="border-color:rgba(224,90,90,.4)">${testa}
     ${anteprima}${segm}
     ${_fcChart(d, null, bande, win)}
-    <div class="p-scroll"><table class="ptab" style="min-width:0;margin-top:8px"><thead><tr><th>#</th><th>Tempo</th><th>FC picco</th>${VA ? "" : "<th>Recupero</th>"}</tr></thead>
+    <div class="p-scroll"><table class="ptab" style="min-width:0;margin-top:8px"><thead><tr><th>#</th><th>Tempo</th><th>FC picco</th>${VA ? "" : "<th>FC nel recupero</th>"}</tr></thead>
       <tbody>${righe}</tbody></table></div>
     ${det}
-    <p class="et" style="margin:6px 0 0;color:var(--txt3)">${rip.length} ripetute riconosciute ${fonteLbl}${riaTxt}${rip.some(r => tAtl(r) == null) ? " · «~» = tempo dell'orologio (non segnato)" : ""}.${VA ? "" : " Recupero: calo della FC nel 1° minuto · sotto, durata reale e FC a fine recupero."}</p>
+    <p class="et" style="margin:6px 0 0;color:var(--txt3)">${rip.length} ripetute riconosciute ${fonteLbl}${riaTxt}${rip.some(r => tAtl(r) == null) ? " · «~» = tempo dell'orologio (non segnato)" : ""}.${VA ? "" : " FC nel recupero: battiti dopo 1 minuto e alla ripartenza (con la durata vera del recupero)."}</p>
     ${cont}${btnTempi}${azioni}</div>`;
 }
 

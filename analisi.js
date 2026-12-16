@@ -589,6 +589,25 @@ function andaMetriche(a, cat) {
 // --- stato e dati dei due andamenti (Pista per distanza, Palestra per esercizio) ---
 const DIST_ANDA = [10, 20, 30, 40, 50, 60, 80, 100, 120, 150, 180, 200, 220, 250, 280, 300, 350, 400, 500, 600, 800, 1000, 1200, 1500, 1600, 2000, 3000, 5000, 10000];
 const MET_PISTA = [["tempo", "Tempo (s)"], ["volume", "Volume (m)"], ["velocita", "Vel (m/s)"]];
+// voci di «Vedi nel grafico» per quell'atleta: lo storico ripetute+FC solo per il coach e solo con file dell'orologio
+function _metPistaPer(atl) {
+  const coach = !(typeof _fcVistaAtleta === "function" && _fcVistaAtleta());
+  return (coach && atl && _fcDateAtleta(atl.id).length) ? MET_PISTA.concat([["fcstorico", "❤️ Ripetute e frequenza (storico)"]]) : MET_PISTA;
+}
+// FC delle ripetute di una seduta (per una distanza): [{tempo, hr(picco)}] + FC media durante le ripetute
+function _andaFcTempi(atl, data, dist) {
+  if (typeof _fcForDate !== "function") return null;
+  const d = _fcForDate(atl.id, data); if (!d) return null;
+  const sv = ((DEMO.seduteSvolte && DEMO.seduteSvolte[atl.id]) || []).find(x => x.data === data && x.tipo === "pista");
+  const el = (sv && sv.dati && sv.dati.elementi) || [];
+  const rip = _fcRipComplete(d, el).filter(r => Number(r.dist) === Number(dist));
+  if (!rip.length) return null;
+  const lista = rip.map(r => { const e = el[r.ei]; const t = e && Array.isArray(e.tempi) ? Number(e.tempi[r.ri]) : NaN; return { tempo: t > 0 ? t : r.dur, hr: r.hrMax, usato: false }; });
+  const ria = _fcRiassunto(d, el, dist);
+  return { lista, hrMed: ria && ria.hrMedRip != null ? Math.round(ria.hrMedRip) : null, hrPicco: ria && ria.hrPiccoMed != null ? Math.round(ria.hrPiccoMed) : null };
+}
+// la FC (picco) della ripetuta con quel tempo: abbino per valore (i tempi del log sono ordinati)
+function _andaFcDi(m, t) { if (!m) return null; const x = m.lista.find(y => !y.usato && y.tempo != null && Math.abs(y.tempo - t) < 0.06); if (!x) return null; x.usato = true; return x.hr; }
 const MET_PAL = [["serie", "Serie"], ["rep", "Rep"], ["peso", "Peso (kg)"], ["volume", "Volume (kg)"], ["rpe", "RPE"], ["vbt", "VBT (m/s)"]];
 let andaPistaState = { atletaRif: "", distanza: 60, metrica: "tempo", seg: false, fk: false, fc: false, fcData: "" };
 let andaPalState = { atletaRif: "", esercizio: "", metrica: "peso", kg: "" };
@@ -600,9 +619,7 @@ function _distPiuDati(id) {
 function setAndaPiAtleta(id) {
   andaPistaState.atletaRif = id;
   andaPistaState.seg = false; andaPistaState.fk = false; andaPistaState.fc = false; andaPistaState.fcData = "";   // nuovo atleta: riparti dalla vista tempi
-  // mezzofondo con file dell'orologio: si apre direttamente su ripetute + FC (la casella resta per tornare ai tempi)
-  const _atl = id && DEMO.atleti.find(x => x.id === id);
-  if (_atl && typeof gruppoDi === "function" && gruppoDi(_atl) === "mezzo" && _fcDateAtleta(id).length) andaPistaState.fc = true;
+  if (andaPistaState.metrica === "fcstorico" && !(id && _fcDateAtleta(id).length)) andaPistaState.metrica = "tempo";
   const dd = id ? pistaLogDistanze(id) : [];   // se la distanza scelta non ha dati per lui, vai su quella più ricca
   if (dd.length && !dd.includes(andaPistaState.distanza)) andaPistaState.distanza = _distPiuDati(id) || dd[0];
   disegna();
@@ -617,11 +634,12 @@ function setAndaPiFcData(d) { andaPistaState.fcData = d; S.fcSedSel = null; dise
 function _fcDateAtleta(id) { return Object.keys((DEMO.fcSedute && DEMO.fcSedute[id]) || {}).sort().reverse(); }
 // STORICO ripetute + FC (soprattutto mezzofondo): per ogni seduta col file dell'orologio, media delle
 // ripetute e a che FC le ha fatte. Stesso passo con FC più bassa = più in forma.
-function _andaFcStorico(atl, date, svAll) {
+function apriAndaFcSeduta(d) { andaPistaState.fc = true; andaPistaState.seg = false; andaPistaState.fk = false; andaPistaState.fcData = d; S.fcSedSel = null; disegna(); window.scrollTo(0, 0); }
+function _andaFcStorico(atl, date, svAll, soloDist) {
   if (typeof _fcRiassunto !== "function") return "";
   const righe = date.map(d => {
     const sv = svAll.find(x => x.data === d && x.tipo === "pista");
-    const r = _fcRiassunto(_fcForDate(atl.id, d), (sv && sv.dati && sv.dati.elementi) || []);
+    const r = _fcRiassunto(_fcForDate(atl.id, d), (sv && sv.dati && sv.dati.elementi) || [], soloDist);
     return r && r.n ? { d, r } : null;
   }).filter(Boolean);
   if (!righe.length) return "";
@@ -629,7 +647,7 @@ function _andaFcStorico(atl, date, svAll) {
   if (typeof _fcVistaAtleta === "function" && _fcVistaAtleta()) {
     return `<div class="card"><p class="sez" style="margin-top:0">⏱ Le tue ripetute · storico</p>
     <div class="p-scroll"><table class="ptab" style="min-width:0"><thead><tr><th>Data</th><th>Lavoro</th><th>Media</th></tr></thead>
-    <tbody>${righe.map(({ d, r }) => `<tr onclick="setAndaPiFcData('${d}')" style="cursor:pointer${d === andaPistaState.fcData ? ";background:rgba(77,154,255,.12)" : ""}">
+    <tbody>${righe.map(({ d, r }) => `<tr onclick="apriAndaFcSeduta('${d}')" style="cursor:pointer">
       <td>${gg(d)}</td><td>${r.n}×${r.dist ? r.dist : "?"}</td>
       <td class="pauto">${r.tMed != null ? "<b>" + _fcDur(r.tMed) + "</b>" : "—"}${r.passoMed != null && r.dist >= 150 ? ` <span style="font-size:11.5px;color:var(--txt3)">${_fcPassoTxt(r.passoMed)}</span>` : ""}</td></tr>`).join("")}</tbody></table></div>
     <p class="et" style="margin:6px 0 0;color:var(--txt3)">Tocca una riga per vedere l'allenamento col grafico.</p></div>`;
@@ -645,14 +663,14 @@ function _andaFcStorico(atl, date, svAll) {
       : `<span style="color:var(--ambra,#e6a83c)">▼ Ultime ${u.r.dist} m allo stesso passo del ${gg(p.d)} con FC media <b>+${df}</b> bpm: più fatica (stanchezza, caldo, recupero?).</span>`;
   }
   return `<div class="card"><p class="sez" style="margin-top:0">❤️ Ripetute e frequenza · storico</p>
-    <div class="p-scroll"><table class="ptab" style="min-width:0"><thead><tr><th>Data</th><th>Lavoro</th><th>Media</th><th>FC rip.</th><th>Rec. 1′</th></tr></thead>
-    <tbody>${righe.map(({ d, r }) => `<tr onclick="setAndaPiFcData('${d}')" style="cursor:pointer${d === andaPistaState.fcData ? ";background:rgba(77,154,255,.12)" : ""}">
+    <div class="p-scroll"><table class="ptab" style="min-width:0"><thead><tr><th>Data</th><th>Lavoro</th><th>Media</th><th>FC rip.</th><th>Recupero</th></tr></thead>
+    <tbody>${righe.map(({ d, r }) => `<tr onclick="apriAndaFcSeduta('${d}')" style="cursor:pointer">
       <td>${gg(d)}</td><td>${r.n}×${r.dist ? r.dist : "?"}</td>
       <td class="pauto">${r.tMed != null ? "<b>" + _fcDur(r.tMed) + "</b>" : "—"}${r.passoMed != null && r.dist >= 150 ? `<span style="display:block;font-size:11.5px;color:var(--txt3)">${_fcPassoTxt(r.passoMed)}</span>` : ""}</td>
       <td><b style="color:var(--rosso)">${r.hrMedRip != null ? Math.round(r.hrMedRip) : "—"}</b>${r.hrPiccoMed != null ? `<span style="display:block;font-size:11.5px;color:var(--txt3)">picco ${Math.round(r.hrPiccoMed)}</span>` : ""}</td>
-      <td>${r.recMed != null ? "−" + Math.round(r.recMed) : "—"}</td></tr>`).join("")}</tbody></table></div>
+      <td>${r.hr1Med != null ? "1′ → " + Math.round(r.hr1Med) : "—"}${r.hrRipMed != null ? `<span style="display:block;font-size:11.5px;color:var(--txt3)">ripart. → ${Math.round(r.hrRipMed)}</span>` : ""}</td></tr>`).join("")}</tbody></table></div>
     ${nota ? `<p class="et" style="margin:8px 0 0;line-height:1.5">${nota}</p>` : ""}
-    <p class="et" style="margin:6px 0 0;color:var(--txt3)">FC rip. = FC media <b>durante</b> le ripetute. A parità di passo, se scende l'atleta è più in forma. Tocca una riga per vedere la seduta.</p></div>`;
+    <p class="et" style="margin:6px 0 0;color:var(--txt3)">FC rip. = FC media <b>durante</b> le ripetute (sotto il picco medio). Recupero = battiti dopo 1′ e alla ripartenza. A parità di passo, se la FC scende l'atleta è più in forma. Tocca una riga per vedere la seduta col grafico.</p></div>`;
 }
 // corpo FREQUENZA: scegli uno degli allenamenti svolti con l'FC e la vedi coi tempi delle ripetute
 function _andaFcCorpo(atl) {
@@ -669,7 +687,7 @@ function _andaFcCorpo(atl) {
   const d = andaPistaState.fcData;
   const sv = svAll.find(x => x.data === d && x.tipo === "pista");
   const s = { id: "fc-" + atl.id + "-" + d, tipo: "pista", atletaId: atl.id, dataISO: d, elementi: (sv && sv.dati && sv.dati.elementi) || [] };
-  return `${_andaFcStorico(atl, date, svAll)}<div class="card"><label class="lab">Allenamento</label>
+  return `<div class="card"><label class="lab">Allenamento</label>
       <select onchange="setAndaPiFcData(this.value)" style="margin-top:6px">${date.map(x => `<option value="${x}" ${x === d ? "selected" : ""}>${String(descr(x)).replace(/</g, "&lt;")}</option>`).join("")}</select></div>
     ${typeof _fcSedutaBlocco === "function" ? _fcSedutaBlocco(s, { soloLettura: true }) : ""}`;
 }
@@ -871,6 +889,11 @@ function _chartPista2(voci, atl) {
   return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${yl}${xl}${poly(red, "#e05a5a")}${poly(blue, "#4d9aff")}${dots(red, "#e05a5a")}${dots(blue, "#4d9aff")}${legend}</svg>`;
 }
 function _andaPistaCorpo(atl, dist, met) {
+  if (met === "fcstorico") {
+    const svAll = (DEMO.seduteSvolte && DEMO.seduteSvolte[atl.id]) || [];
+    const st = _andaFcStorico(atl, _fcDateAtleta(atl.id), svAll, dist);
+    return st || `<div class="card"><p class="et">Nessuna seduta con il file dell'orologio sui <b>${dist} m</b>. Scegli un'altra distanza.</p></div>`;
+  }
   const voci = pistaLogVoci(atl.id, dist);
   const metLbl = (MET_PISTA.find(m => m[0] === met) || MET_PISTA[0])[1];
   const disp = pistaLogDistanze(atl.id);
@@ -879,6 +902,8 @@ function _andaPistaCorpo(atl, dist, met) {
 
   // TEMPI: doppia linea (più veloce + media), tabella con i tempi di ogni ripetuta, media e somma, commento per entrambe le linee
   if (met === "tempo") {
+    const conFc = !(typeof _fcVistaAtleta === "function" && _fcVistaAtleta()) && voci.some(v => _andaFcTempi(atl, v.data, dist));
+    const fcTag = hr => hr != null ? ` <span style="color:var(--rosso);font-size:11.5px">(${hr})</span>` : "";
     const serieBest = voci.map(v => ({ label: dl(v.data), val: v.best }));
     const serieMedia = voci.map(v => ({ label: dl(v.data), val: v.media }));
     return `<div class="card">
@@ -888,14 +913,15 @@ function _andaPistaCorpo(atl, dist, met) {
       <p style="font-weight:600;font-size:13px;margin:4px 0 0;color:#e05a5a">🔴 Media dei tempi</p>
       ${_variazionePeriodo(serieMedia, "tempo", atl)}
       ${voci.length >= 2 ? _chartPista2(voci, atl) : `<p class="et" style="color:var(--txt3)">Il grafico compare dalla 2ª seduta.</p>`}
-      <div class="p-scroll"><table class="ptab" style="margin-top:10px"><thead><tr><th>Data</th><th>Tempi ripetute</th><th style="color:#4d9aff">Migliore</th><th style="color:#e05a5a">Media</th><th>Somma</th><th>Vol (m)</th></tr></thead>
-        <tbody>${voci.map(v => `<tr>
+      <div class="p-scroll"><table class="ptab" style="margin-top:10px"><thead><tr><th>Data</th><th>Tempi ripetute</th><th style="color:#4d9aff">Migliore</th><th style="color:#e05a5a">Media</th><th>Somma</th><th>Vol (m)</th>${conFc ? "<th>FC media</th>" : ""}</tr></thead>
+        <tbody>${voci.map(v => { const m = conFc ? _andaFcTempi(atl, v.data, dist) : null; const hrBest = m && v.best != null ? (m.lista.find(y => Math.abs(y.tempo - v.best) < 0.06) || {}).hr : null; return `<tr>
           <td>${dl(v.data)}</td>
-          <td class="et" style="white-space:normal;min-width:120px">${(v.tempi || []).map(t => fmtTempoPista(t, atl)).join(" · ") || "—"}</td>
-          <td class="pauto" style="color:#4d9aff">${v.best != null ? fmtTempoPista(v.best, atl) : "—"}</td>
+          <td class="et" style="white-space:normal;min-width:120px">${(v.tempi || []).map(t => fmtTempoPista(t, atl) + (m ? fcTag(_andaFcDi(m, t)) : "")).join(" · ") || "—"}</td>
+          <td class="pauto" style="color:#4d9aff">${v.best != null ? fmtTempoPista(v.best, atl) + fcTag(hrBest) : "—"}</td>
           <td class="pauto" style="color:#e05a5a">${v.media != null ? fmtTempoPista(v.media, atl) : "—"}</td>
           <td class="pauto">${v.somma != null ? fmtTempoPista(v.somma, atl) : "—"}</td>
-          <td>${v.volume != null ? v.volume : "—"}</td></tr>`).join("")}</tbody></table></div>
+          <td>${v.volume != null ? v.volume : "—"}</td>${conFc ? `<td>${m && m.hrMed != null ? `<b style="color:var(--rosso)">${m.hrMed}</b>${m.hrPicco != null ? `<span style="display:block;font-size:11.5px;color:var(--txt3)">picco ${m.hrPicco}</span>` : ""}` : "—"}</td>` : ""}</tr>`; }).join("")}</tbody></table></div>
+      ${conFc ? `<p class="et" style="margin:6px 0 0;color:var(--txt3)"><span style="color:var(--rosso)">(169)</span> = FC di picco di quella ripetuta (dal file dell'orologio) · FC media = media <b>durante</b> le ripetute.</p>` : ""}
     </div>${typeof _recapPistaBody === "function" ? _recapPistaBody(atl, dist) : ""}`;
   }
 
@@ -919,7 +945,7 @@ function _andaPistaSelettori(atl, dist, met, soloConDati) {
       <div><label class="lab">Distanza (m)</label>
         <select onchange="setAndaPiDist(this.value)" style="margin-top:6px">${distanze.length ? distanze.map(opt).join("") : `<option value="">—</option>`}</select></div>
       <div><label class="lab">Vedi nel grafico</label>
-        <select onchange="setAndaPiMetrica(this.value)" style="margin-top:6px">${MET_PISTA.map(([k, l]) => `<option value="${k}" ${met === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <select onchange="setAndaPiMetrica(this.value)" style="margin-top:6px">${_metPistaPer(atl).map(([k, l]) => `<option value="${k}" ${met === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
     </div></div>`;
 }
 function vistaAndamentoPista() {
@@ -1484,14 +1510,15 @@ function registraVbt(atletaId, esercizio, peso, vbtEseguita, vbtTarget, extra) {
   if (typeof salvaCustom === "function") salvaCustom();
 }
 // chiamata dalla seduta di pista a fine allenamento
-function registraPista(atletaId, distanza, tempo, volume, velocita) {
+function registraPista(atletaId, distanza, tempo, volume, velocita, tempi) {
   if (!atletaId || !distanza) return;
   DEMO.pistaLog = DEMO.pistaLog || [];
   DEMO.pistaLog.push({
     data: (typeof oggiISO === "function" ? oggiISO() : new Date().toISOString().slice(0, 10)), atletaId, distanza: Number(distanza),
     tempo: tempo != null ? Math.round(tempo * 100) / 100 : null,
     volume: volume != null ? volume : null,
-    velocita: velocita != null ? Math.round(velocita * 100) / 100 : null
+    velocita: velocita != null ? Math.round(velocita * 100) / 100 : null,
+    tempi: Array.isArray(tempi) ? tempi.map(t => Math.round(Number(t) * 100) / 100) : undefined   // i tempi veri (come dal database)
   });
   if (typeof salvaCustom === "function") salvaCustom();
 }

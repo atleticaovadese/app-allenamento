@@ -209,7 +209,8 @@ function _riepEsc(v) { return (typeof escH === "function") ? escH(v) : String(v 
 // righe di una seduta di PISTA: { tit, val, rpe, nc, nota }
 function _riepRighePista(sv) {
   const d = sv.dati || {}, out = [];
-  (d.elementi || []).forEach(e => {
+  const cm = (typeof _fcContinuiSv === "function") ? _fcContinuiSv(sv.atleta_id, sv.data, d.elementi) : {};
+  (d.elementi || []).forEach((e, ei) => {
     if (!e) return;
     let tit = "", val = "";
     const cont = String(e.contenuto || "").trim();
@@ -223,7 +224,12 @@ function _riepRighePista(sv) {
     }
     else if (e.salti) { const f = (e.misureSalti || []).filter(v => v != null); tit = `🦘 ${cont || "Salti"} · ${e.ripetute || "?"} salti`; val = f.length ? f.map(v => Number(v).toFixed(2)).join(" · ") + " m" : ""; }
     else if (Array.isArray(e.misure) && e.misure.length) { const f = e.misure.filter(v => v != null); tit = `${e.mezzo || cont || "Lanci"}${e.kg ? " " + e.kg + " kg" : ""}`; val = f.length ? f.map(v => Number(v).toFixed(2)).join(" · ") + " m" : ""; }
-    else if (e.min != null && Number(e.min) > 0) { tit = `${e.min}′ ${e.mezzo || cont || "corsa continua"}`; }
+    else if (e.min != null && Number(e.min) > 0) {
+      const b = cm[ei], mf = b ? Math.max(1, Math.round(b.durata / 60)) : e.minFatti;
+      tit = `${mf != null ? mf : e.min}′ ${e.mezzo || cont || "corsa continua"}`;
+      if (b) val = `${_fcKm(b.dist)} · ${_fcPassoTxt(_fcPasso(b.durata, b.dist))}`;
+      else if (e.volFatto) val = (e.volFatto / 1000).toFixed(2).replace(".", ",") + " km";
+    }
     else {
       const f = (e.tempi || []).filter(v => v != null);
       const rd = (e.ripetute && e.distanza) ? `${e.ripetute}×${e.distanza} m` : (e.distanza ? e.distanza + " m" : "");
@@ -2675,7 +2681,11 @@ function _cardSvolta(sv) {
         return riga(e.mezzo || "Lanci", e.lanci ? e.lanci + " lanci" : "", f.length ? "misure " + f.map(m => Number(m).toFixed(2)).join(" · ") : "—", best != null ? best.toFixed(2) + " m" : "", "var(--verde)", e);
       }
       const isMezzo = !!e.mezzo, cont = e.min != null && Number(e.min) > 0;
-      if (cont) return riga(`${e.min}′ ${e.mezzo || "continuo"}`, "", "", "", "", e);
+      if (cont) {
+        const b = (typeof _fcContinuiSv === "function") ? _fcContinuiSv(sv.atleta_id, sv.data, d.elementi)[(d.elementi || []).indexOf(e)] : null;
+        const mf = b ? Math.max(1, Math.round(b.durata / 60)) : e.minFatti;
+        return riga(`${mf != null ? mf : e.min}′ ${e.mezzo || "continuo"}`, mf != null && mf !== Number(e.min) ? `previsti ${e.min}′` : "", b ? `⌚ ${_fcKm(b.dist)} · ${_fcPassoTxt(_fcPasso(b.durata, b.dist))}${b.hrMedia != null ? " · FC media " + b.hrMedia : ""}` : "", "", "", e);
+      }
       const f = (e.tempi || []).filter(v => v != null);
       const fmtT = t => (isMezzo || Number(t) >= 60) && typeof _mzMMSSc === "function" ? _mzMMSSc(Number(t)) : Number(t).toFixed(2);
       const tstr = f.length ? f.map(fmtT).join(" · ") : "—", best = f.length ? Math.min(...f) : null;
