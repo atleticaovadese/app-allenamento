@@ -626,6 +626,14 @@ function _andaFcStorico(atl, date, svAll) {
   }).filter(Boolean);
   if (!righe.length) return "";
   const gg = d => d.slice(8, 10) + "/" + d.slice(5, 7) + "/" + d.slice(2, 4);
+  if (typeof _fcVistaAtleta === "function" && _fcVistaAtleta()) {
+    return `<div class="card"><p class="sez" style="margin-top:0">⏱ Le tue ripetute · storico</p>
+    <div class="p-scroll"><table class="ptab" style="min-width:0"><thead><tr><th>Data</th><th>Lavoro</th><th>Media</th></tr></thead>
+    <tbody>${righe.map(({ d, r }) => `<tr onclick="setAndaPiFcData('${d}')" style="cursor:pointer${d === andaPistaState.fcData ? ";background:rgba(77,154,255,.12)" : ""}">
+      <td>${gg(d)}</td><td>${r.n}×${r.dist ? r.dist : "?"}</td>
+      <td class="pauto">${r.tMed != null ? "<b>" + _fcDur(r.tMed) + "</b>" : "—"}${r.passoMed != null && r.dist >= 150 ? ` <span style="font-size:11.5px;color:var(--txt3)">${_fcPassoTxt(r.passoMed)}</span>` : ""}</td></tr>`).join("")}</tbody></table></div>
+    <p class="et" style="margin:6px 0 0;color:var(--txt3)">Tocca una riga per vedere l'allenamento col grafico.</p></div>`;
+  }
   // confronto automatico: l'ultima seduta contro la precedente con la STESSA distanza e passo simile (±3%)
   let nota = "";
   const u = righe[0];
