@@ -532,32 +532,32 @@ function _fcSedutaBlocco(s, opts) {
   const righe = rip.map((r, i) => {
     const ta = tAtl(r), t = ta != null ? ta : r.dur, passo = _fcPasso(t, r.dist);
     const rec1 = r.hrRec != null ? `1′ → <b>${r.hrRec}</b>` : "—";
-    const recF = r.recTot != null && r.hrRecFine != null ? sub(`ripartenza ${_fcMin(r.recTot)} → ${r.hrRecFine}`, recFuori(r) ? "var(--ambra,#e6a83c)" : null) : "";
+    const recF = r.recTot != null && r.hrRecFine != null ? sub(`ripartenza ${_fcMin(r.recTot)} → ${r.hrRecFine}`, !VA && recFuori(r) ? "var(--ambra,#e6a83c)" : null) : "";
     return `<tr onclick="fcSedSel(${i})" style="cursor:pointer${i === sel ? ";background:rgba(77,154,255,.14)" : ""}">
       <td><b>R${i + 1}</b>${sub(_fcMetri(r.dist))}</td>
       <td class="pauto">${ta != null ? "<b>" + _fcDur(ta) + "</b>" : (r.dur != null ? "~" + _fcDur(r.dur) : "—")}${passo != null && r.dist >= 150 ? sub(_fcPassoTxt(passo)) : ""}</td>
       <td><b style="color:var(--rosso)">${r.hrMax != null ? r.hrMax : "—"}</b>${r.hrMed != null && !VA ? sub("media " + r.hrMed) : ""}</td>
-      ${VA ? "" : `<td>${rec1}${recF}</td>`}</tr>`;
+      <td>${rec1}${recF}</td></tr>`;
   }).join("");
   const det = sel != null ? (() => {
     const r = rip[sel], ta = tAtl(r), t = ta != null ? ta : r.dur, passo = _fcPasso(t, r.dist);
-    if (VA) return `<p class="et" style="margin:8px 0 0;line-height:1.55"><b>R${sel + 1} · ${_fcMetri(r.dist)}</b>${ta != null ? ` — tempo <b>${_fcDur(ta)}</b>` : ""}${r.dur != null ? ` (orologio ${_fcDur(r.dur)})` : ""}${passo != null && r.dist >= 150 ? ` · passo <b>${_fcPassoTxt(passo)}</b>` : ""}. FC da ${r.hrIni != null ? r.hrIni : "—"} a picco <b style="color:var(--rosso)">${r.hrMax != null ? r.hrMax : "—"}</b>.</p>`;
+    if (VA) return `<p class="et" style="margin:8px 0 0;line-height:1.55"><b>R${sel + 1} · ${_fcMetri(r.dist)}</b>${ta != null ? ` — tempo <b>${_fcDur(ta)}</b>` : ""}${r.dur != null ? ` (orologio ${_fcDur(r.dur)})` : ""}${passo != null && r.dist >= 150 ? ` · passo <b>${_fcPassoTxt(passo)}</b>` : ""}. FC da ${r.hrIni != null ? r.hrIni : "—"} a picco <b style="color:var(--rosso)">${r.hrMax != null ? r.hrMax : "—"}</b>.${r.hrRec != null && r.hrMax != null ? ` Dopo 1′ di recupero è scesa a <b>${r.hrRec}</b> (−${r.hrMax - r.hrRec} battiti)` : ""}${r.hrRecFine != null && r.hrMax != null && r.recTot != null ? `${r.hrRec != null ? ";" : ""} alla ripartenza, dopo ${_fcMin(r.recTot)}, era a <b>${r.hrRecFine}</b> (−${r.hrMax - r.hrRecFine})` : ""}${r.hrRec != null || r.hrRecFine != null ? "." : ""}</p>`;
     const e = s.elementi && s.elementi[r.ei], obj = e && e.ritmoSecKm > 0 ? e.ritmoSecKm : null;
     let rec = "";
     if (r.hrRec != null && r.hrMax != null) rec += ` Dopo 1′ di recupero è a <b>${r.hrRec}</b> (scesa di ${r.hrMax - r.hrRec} battiti dal picco)`;
     if (r.recTot != null && r.hrRecFine != null && r.hrMax != null) rec += `${rec ? ";" : " Recupero:"} alla ripartenza, dopo <b>${_fcMin(r.recTot)}</b>${r.recPrev > 0 ? " (previsto " + _fcMin(r.recPrev) + ")" : ""}, è a <b>${r.hrRecFine}</b>`;
     if (rec) rec += ".";
     return `<p class="et" style="margin:8px 0 0;line-height:1.55"><b>R${sel + 1} · ${_fcMetri(r.dist)}</b>${ta != null ? ` — tempo <b>${_fcDur(ta)}</b>` : ""}${r.dur != null ? ` (orologio ${_fcDur(r.dur)})` : ""}${passo != null && r.dist >= 150 ? ` · passo <b>${_fcPassoTxt(passo)}</b>${obj ? " (obiettivo " + _fcPassoTxt(obj) + ")" : ""}` : ""}. FC${r.hrMed != null ? " media " + r.hrMed + "," : ""} da ${r.hrIni != null ? r.hrIni : "—"} a picco <b style="color:var(--rosso)">${r.hrMax != null ? r.hrMax : "—"}</b>${r.hrIni != null && r.hrMax != null ? ` (+${r.hrMax - r.hrIni} bpm)` : ""}.${rec}${recFuori(r) ? ` <span style="color:var(--ambra,#e6a83c)">Recupero diverso dal previsto.</span>` : ""}</p>`;
-  })() : `<p class="et" style="margin:8px 0 0;color:var(--txt3)">Tocca una ripetuta per il dettaglio (passo${VA ? " e picco della FC" : ", picco FC e quanto scende nel recupero"}).</p>`;
+  })() : `<p class="et" style="margin:8px 0 0;color:var(--txt3)">Tocca una ripetuta per il dettaglio (passo, picco della FC e quanto scende nel recupero).</p>`;
   const ria = _fcRiassunto(d, s.elementi);
   const riaTxt = ria && ria.n ? ` · ${ria.tMed != null ? "media <b>" + _fcDur(ria.tMed) + "</b>" + (ria.passoMed != null && ria.dist >= 150 ? " (" + _fcPassoTxt(ria.passoMed) + ")" : "") + " " : ""}${!VA && ria.hrMedRip != null ? "a FC media <b>" + Math.round(ria.hrMedRip) + "</b>" : ""}${!VA && ria.hrPiccoMed != null ? " · picco medio " + Math.round(ria.hrPiccoMed) : ""}` : "";
   return `<div class="card" style="border-color:rgba(224,90,90,.4)">${testa}
     ${anteprima}${segm}
     ${_fcChart(d, null, bande, win)}
-    <div class="p-scroll"><table class="ptab" style="min-width:0;margin-top:8px"><thead><tr><th>#</th><th>Tempo</th><th>FC picco</th>${VA ? "" : "<th>FC nel recupero</th>"}</tr></thead>
+    <div class="p-scroll"><table class="ptab" style="min-width:0;margin-top:8px"><thead><tr><th>#</th><th>Tempo</th><th>FC picco</th><th>FC nel recupero</th></tr></thead>
       <tbody>${righe}</tbody></table></div>
     ${det}
-    <p class="et" style="margin:6px 0 0;color:var(--txt3)">${rip.length} ripetute riconosciute ${fonteLbl}${riaTxt}${rip.some(r => tAtl(r) == null) ? " · «~» = tempo dell'orologio (non segnato)" : ""}.${VA ? "" : " FC nel recupero: battiti dopo 1 minuto e alla ripartenza (con la durata vera del recupero)."}</p>
+    <p class="et" style="margin:6px 0 0;color:var(--txt3)">${rip.length} ripetute riconosciute ${fonteLbl}${riaTxt}${rip.some(r => tAtl(r) == null) ? " · «~» = tempo dell'orologio (non segnato)" : ""}. FC nel recupero: battiti dopo 1 minuto e alla ripartenza${VA ? "" : " (con la durata vera del recupero)"}.</p>
     ${cont}${btnTempi}${azioni}</div>`;
 }
 
