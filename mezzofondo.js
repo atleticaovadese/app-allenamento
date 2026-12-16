@@ -691,6 +691,7 @@ function vistaPistaMezzo(s) {
       </div>
       <p class="et" style="margin:4px 0 2px">ritmo <b>${e.ritmoKm}/km</b>${tr ? " · ~" + tr + " a ripetuta" : ""}${e.recupero ? " · rec " + e.recupero + (e.recuperoSerie ? " tra rip." : "") : ""}${e.recuperoSerie ? " · rec " + e.recuperoSerie + " tra serie" : ""}</p>
       <p class="et" style="margin:0">volume ${(e.volume || 0).toLocaleString("it-IT")} m${km ? " · " + km + " km" : ""}</p>
+      ${cont && typeof _fcContinuoRiga === "function" ? _fcContinuoRiga(s, e) : ""}
       ${e.contenuto ? `<p class="et" style="margin:6px 0 0">${e.contenuto}</p>` : ""}
       ${bloccoTempi}
       ${typeof bloccoSforzoPista === "function" ? bloccoSforzoPista(s.id, e) : ""}

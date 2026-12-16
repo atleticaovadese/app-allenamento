@@ -247,6 +247,13 @@ function _riepRighePal(sv) {
 }
 function _riepColRpe(r) { const n = Number(r); return n >= 8 ? "var(--rosso)" : n >= 6 ? "var(--ambra,#e6a83c)" : "var(--verde)"; }
 // card di una seduta chiusa
+// riga FC (orologio) per il coach: media delle ripetute e a che FC le ha fatte
+function _riepFc(aid, sv) {
+  if (!sv || sv.tipo !== "pista" || typeof _fcForDate !== "function") return "";
+  const d = _fcForDate(aid, sv.data); if (!d) return "";
+  const t = _fcRiassuntoTxt(d, (sv.dati && sv.dati.elementi) || []);
+  return t ? `<p style="margin:6px 0 0;font-size:12.5px;line-height:1.45;color:var(--txt2)">${t}</p>` : "";
+}
 function _riepCard(a, sv, diario) {
   const righe = sv.tipo === "palestra" ? _riepRighePal(sv) : _riepRighePista(sv);
   const nota = String((sv.dati && sv.dati.notaSessione) || "").trim();
@@ -268,6 +275,7 @@ function _riepCard(a, sv, diario) {
     </div>
     ${flag ? `<p style="margin:0 0 4px;font-size:12.5px">${flag}</p>` : ""}
     ${linee || `<p class="et" style="margin:0">Nessun tempo o esercizio segnato.</p>`}
+    ${_riepFc(a.id, sv)}
     ${nota ? `<div style="margin-top:6px;padding:6px 9px;border-radius:8px;background:var(--blu-bg);font-size:13px">💬 ${_riepEsc(nota)}</div>` : ""}
   </div>`;
 }
@@ -2693,6 +2701,7 @@ function _cardSvolta(sv) {
       <span class="et">${sv.durata_min ? sv.durata_min + "′" : ""}${sv.rpe ? " · RPE " + sv.rpe : ""}</span></div>
     ${sv.fastidi ? `<p class="et" style="color:var(--rosso);margin-top:4px">⚠ fastidio segnalato</p>` : ""}
     <div style="margin-top:8px">${corpo || `<span class="et">Nessun dato inserito.</span>`}</div>
+    ${typeof _riepFc === "function" ? _riepFc(sv.atleta_id, sv) : ""}
     ${d.notaSessione ? `<div style="margin-top:8px;padding:9px 11px;border-radius:10px;background:var(--blu-bg);border:1px solid rgba(77,154,255,.3)"><p class="et" style="margin:0 0 3px;color:var(--blu)">💬 Sensazioni dell'atleta</p><p style="margin:0;font-size:14px;line-height:1.5">${String(sv.dati.notaSessione).replace(/</g, "&lt;")}</p></div>` : ""}
   </div>`;
 }

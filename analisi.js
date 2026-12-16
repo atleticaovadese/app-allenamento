@@ -600,6 +600,9 @@ function _distPiuDati(id) {
 function setAndaPiAtleta(id) {
   andaPistaState.atletaRif = id;
   andaPistaState.seg = false; andaPistaState.fk = false; andaPistaState.fc = false; andaPistaState.fcData = "";   // nuovo atleta: riparti dalla vista tempi
+  // mezzofondo con file dell'orologio: si apre direttamente su ripetute + FC (la casella resta per tornare ai tempi)
+  const _atl = id && DEMO.atleti.find(x => x.id === id);
+  if (_atl && typeof gruppoDi === "function" && gruppoDi(_atl) === "mezzo" && _fcDateAtleta(id).length) andaPistaState.fc = true;
   const dd = id ? pistaLogDistanze(id) : [];   // se la distanza scelta non ha dati per lui, vai su quella più ricca
   if (dd.length && !dd.includes(andaPistaState.distanza)) andaPistaState.distanza = _distPiuDati(id) || dd[0];
   disegna();
@@ -612,6 +615,37 @@ function setAndaPiFc(on) { andaPistaState.fc = (on === true || on === "true" || 
 function setAndaPiFcData(d) { andaPistaState.fcData = d; S.fcSedSel = null; disegna(); }
 // date (più recenti prima) degli allenamenti con la frequenza cardiaca caricata
 function _fcDateAtleta(id) { return Object.keys((DEMO.fcSedute && DEMO.fcSedute[id]) || {}).sort().reverse(); }
+// STORICO ripetute + FC (soprattutto mezzofondo): per ogni seduta col file dell'orologio, media delle
+// ripetute e a che FC le ha fatte. Stesso passo con FC più bassa = più in forma.
+function _andaFcStorico(atl, date, svAll) {
+  if (typeof _fcRiassunto !== "function") return "";
+  const righe = date.map(d => {
+    const sv = svAll.find(x => x.data === d && x.tipo === "pista");
+    const r = _fcRiassunto(_fcForDate(atl.id, d), (sv && sv.dati && sv.dati.elementi) || []);
+    return r && r.n ? { d, r } : null;
+  }).filter(Boolean);
+  if (!righe.length) return "";
+  const gg = d => d.slice(8, 10) + "/" + d.slice(5, 7) + "/" + d.slice(2, 4);
+  // confronto automatico: l'ultima seduta contro la precedente con la STESSA distanza e passo simile (±3%)
+  let nota = "";
+  const u = righe[0];
+  const p = u.r.dist ? righe.slice(1).find(x => x.r.dist === u.r.dist && x.r.passoMed && u.r.passoMed && Math.abs(x.r.passoMed - u.r.passoMed) / u.r.passoMed <= 0.03 && x.r.hrMedRip != null) : null;
+  if (p && u.r.hrMedRip != null) {
+    const df = Math.round(u.r.hrMedRip - p.r.hrMedRip);
+    nota = Math.abs(df) < 3 ? `Ultime ${u.r.dist} m allo stesso passo del ${gg(p.d)} con FC simile (${df > 0 ? "+" + df : df < 0 ? "−" + Math.abs(df) : "="}).`
+      : df < 0 ? `<span style="color:var(--verde)">▲ Ultime ${u.r.dist} m allo stesso passo del ${gg(p.d)} con FC media <b>−${Math.abs(df)}</b> bpm: segnale di forma in crescita.</span>`
+      : `<span style="color:var(--ambra,#e6a83c)">▼ Ultime ${u.r.dist} m allo stesso passo del ${gg(p.d)} con FC media <b>+${df}</b> bpm: più fatica (stanchezza, caldo, recupero?).</span>`;
+  }
+  return `<div class="card"><p class="sez" style="margin-top:0">❤️ Ripetute e frequenza · storico</p>
+    <div class="p-scroll"><table class="ptab" style="min-width:0"><thead><tr><th>Data</th><th>Lavoro</th><th>Media</th><th>FC rip.</th><th>Rec. 1′</th></tr></thead>
+    <tbody>${righe.map(({ d, r }) => `<tr onclick="setAndaPiFcData('${d}')" style="cursor:pointer${d === andaPistaState.fcData ? ";background:rgba(77,154,255,.12)" : ""}">
+      <td>${gg(d)}</td><td>${r.n}×${r.dist ? r.dist : "?"}</td>
+      <td class="pauto">${r.tMed != null ? "<b>" + _fcDur(r.tMed) + "</b>" : "—"}${r.passoMed != null && r.dist >= 150 ? `<span style="display:block;font-size:11.5px;color:var(--txt3)">${_fcPassoTxt(r.passoMed)}</span>` : ""}</td>
+      <td><b style="color:var(--rosso)">${r.hrMedRip != null ? Math.round(r.hrMedRip) : "—"}</b>${r.hrPiccoMed != null ? `<span style="display:block;font-size:11.5px;color:var(--txt3)">picco ${Math.round(r.hrPiccoMed)}</span>` : ""}</td>
+      <td>${r.recMed != null ? "−" + Math.round(r.recMed) : "—"}</td></tr>`).join("")}</tbody></table></div>
+    ${nota ? `<p class="et" style="margin:8px 0 0;line-height:1.5">${nota}</p>` : ""}
+    <p class="et" style="margin:6px 0 0;color:var(--txt3)">FC rip. = FC media <b>durante</b> le ripetute. A parità di passo, se scende l'atleta è più in forma. Tocca una riga per vedere la seduta.</p></div>`;
+}
 // corpo FREQUENZA: scegli uno degli allenamenti svolti con l'FC e la vedi coi tempi delle ripetute
 function _andaFcCorpo(atl) {
   const date = _fcDateAtleta(atl.id);
@@ -627,7 +661,7 @@ function _andaFcCorpo(atl) {
   const d = andaPistaState.fcData;
   const sv = svAll.find(x => x.data === d && x.tipo === "pista");
   const s = { id: "fc-" + atl.id + "-" + d, tipo: "pista", atletaId: atl.id, dataISO: d, elementi: (sv && sv.dati && sv.dati.elementi) || [] };
-  return `<div class="card"><label class="lab">Allenamento</label>
+  return `${_andaFcStorico(atl, date, svAll)}<div class="card"><label class="lab">Allenamento</label>
       <select onchange="setAndaPiFcData(this.value)" style="margin-top:6px">${date.map(x => `<option value="${x}" ${x === d ? "selected" : ""}>${String(descr(x)).replace(/</g, "&lt;")}</option>`).join("")}</select></div>
     ${typeof _fcSedutaBlocco === "function" ? _fcSedutaBlocco(s, { soloLettura: true }) : ""}`;
 }
