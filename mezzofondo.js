@@ -1924,10 +1924,27 @@ function apriExtra() {
   S._extra = S._extra || { km: "", passoMin: "", passoSec: "", rpe: "", note: "", dislivello: "" };
   if (!S._extra.data) S._extra.data = (typeof oggiISO === "function") ? oggiISO() : new Date().toISOString().slice(0, 10);
   const e = S._extra;
+  const esc = v => String(v == null ? "" : v).replace(/"/g, "&quot;");
+  // lavori riconosciuti dal file (ripetute / corsa continua): modificabili dopo «No, correggo»
+  const rf = e.righeFc || [];
+  const righeFc = (rf.length && !e.fcDaConfermare) ? `<label class="lab" style="display:block;margin-top:12px">Lavori (presi dal file, puoi correggerli)</label>
+    ${rf.map((r, i) => `<div class="card" style="padding:10px;margin-top:8px">
+      <input placeholder="Contenuto (es. ripetute)" value="${esc(r.contenuto)}" oninput="S._extra.righeFc[${i}].contenuto=this.value">
+      <div style="display:flex;gap:6px;margin-top:6px">
+        <input inputmode="numeric" placeholder="distanza m" value="${esc(r.distanza)}" oninput="S._extra.righeFc[${i}].distanza=this.value" style="width:50%">
+        <input inputmode="numeric" placeholder="n°" value="${esc(r.n)}" oninput="S._extra.righeFc[${i}].n=this.value" style="width:50%">
+      </div>
+      <div style="display:flex;gap:6px;margin-top:6px;align-items:center"><span class="et" style="margin:0">recupero</span>
+        <input inputmode="numeric" placeholder="min" value="${esc(r.recMin)}" oninput="S._extra.righeFc[${i}].recMin=this.value" style="width:68px"><span style="font-weight:600">:</span>
+        <input inputmode="numeric" placeholder="sec" value="${esc(r.recSec)}" oninput="S._extra.righeFc[${i}].recSec=this.value" style="width:68px"></div>
+      <input placeholder="tempi (sec, separati da spazio)" value="${esc(r.tempi)}" oninput="S._extra.righeFc[${i}].tempi=this.value" style="margin-top:6px">
+      <button class="btn btn-2" style="width:auto;padding:4px 10px;font-size:12px;margin-top:8px" onclick="S._extra.righeFc.splice(${i},1);apriExtra()">✕ rimuovi</button>
+    </div>`).join("")}` : "";
   mostraFoglio(`
     <div class="foglio-top"><h3>➕ Allenamento extra (corsa)</h3>
       <button class="chiudi" onclick="chiudiScheda()" aria-label="Chiudi">✕</button></div>
     <p class="et" style="margin-bottom:10px">Una corsa fatta <b>in più</b> rispetto al programma. Si aggiunge ai tuoi km (settimana e mese) e l'allenatore riceve una notifica.</p>
+    ${typeof _extraFcBox === "function" ? _extraFcBox("corsa") : ""}
     <label class="lab">Quando l'hai fatta</label>
     <input type="date" value="${e.data || ""}" onchange="S._extra.data=this.value" style="margin-top:6px;margin-bottom:12px">
     <label class="lab">Km percorsi</label>
@@ -1941,6 +1958,7 @@ function apriExtra() {
     </div>
     <label class="lab" style="display:block;margin-top:12px">Dislivello (m D+, facoltativo)</label>
     <input inputmode="numeric" value="${e.dislivello}" placeholder="es. 250" oninput="S._extra.dislivello=this.value" style="margin-top:6px;max-width:140px">
+    ${righeFc}
     <label class="lab" style="display:block;margin-top:12px">RPE (1-10, anche mezzi)</label>
     <input inputmode="decimal" value="${e.rpe}" placeholder="es. 6.5" oninput="S._extra.rpe=this.value" style="margin-top:6px;max-width:120px">
     <label class="lab" style="display:block;margin-top:12px">Note (facoltative)</label>
@@ -1958,13 +1976,21 @@ function salvaExtra() {
   const dislivello = (!isNaN(disl) && disl >= 0) ? disl : null;   // metri D+ (facoltativo)
   // controlli: km/metri scambiati o passo sbagliato davano durate di 10-20 ore → carico falsato
   if (km > 100) { alert("Controlla i km: scrivi i chilometri (es. 12), non i metri."); return; }
-  if (passoSec && (passoSec < 150 || passoSec > 720)) { alert("Controlla il passo: minuti e secondi al km (es. 5 : 30)."); return; }
+  // col file dell'orologio il passo medio comprende i recuperi (può superare i 12'/km): niente controllo
+  if (!e.fc && passoSec && (passoSec < 150 || passoSec > 720)) { alert("Controlla il passo: minuti e secondi al km (es. 5 : 30)."); return; }
   if (rpe != null && !isNaN(rpe) && !(rpe >= 1 && rpe <= 10)) { alert("L'RPE va da 1 a 10."); return; }
-  const durata = passoSec ? Math.round(km * passoSec / 60) : null;   // minuti stimati (per il carico)
+  // durata: dal file dell'orologio se c'è (vera), altrimenti stimata da km × passo (per il carico)
+  const durata = (e.fc && e.fc.durataTot > 0) ? Math.max(1, Math.round(e.fc.durataTot / 60)) : (passoSec ? Math.round(km * passoSec / 60) : null);
+  // lavori presi dal file (ripetute / corsa continua) → come quelli del modulo «allenamento in più»
+  const _i = v => { const n = parseInt(String(v == null ? "" : v).replace(/[^\d]/g, "")); return isNaN(n) ? null : n; };
+  const _ns = v => String(v == null ? "" : v).split(/[\s,;]+/).map(x => parseFloat(String(x).replace(",", "."))).filter(x => !isNaN(x));
+  const righeOk = (e.righeFc || []).filter(r => String(r.contenuto || "").trim() || _i(r.distanza) || _ns(r.tempi).length);
+  const elementi = righeOk.map(r => ({ contenuto: String(r.contenuto || "").trim(), distanza: _i(r.distanza), ripetute: _i(r.n), recupero: (typeof _recTxt === "function") ? _recTxt(r.recMin, r.recSec) : "", tempi: _ns(r.tempi) }));
+  const orologio = (e.fc && typeof _fcRipPerRighe === "function") ? _fcRipPerRighe(e, righeOk) : null;
   if (durata != null && durata > 300) { alert("Con questi km e questo passo la corsa durerebbe più di 5 ore: controlla i dati."); return; }
   const aid = (S.utente && S.utente.atletaId) || (typeof atletaCorrente === "function" && atletaCorrente() ? atletaCorrente().id : null);
   if (!aid) { alert("Atleta non trovato."); return; }
-  if (typeof salvaExtraDB === "function") salvaExtraDB(aid, { km, passoSec, rpe: (rpe != null && !isNaN(rpe)) ? rpe : null, durata, note: e.note, dislivello, data: e.data || null });
+  if (typeof salvaExtraDB === "function") salvaExtraDB(aid, { km, passoSec, rpe: (rpe != null && !isNaN(rpe)) ? rpe : null, durata, note: e.note, dislivello, data: e.data || null, elementi, orologio });
   S._extra = null;
   if (typeof chiudiScheda === "function") chiudiScheda();
   if (typeof alert === "function") alert("✓ Corsa aggiunta: " + km + " km. È nei tuoi km e l'allenatore riceve la notifica.");

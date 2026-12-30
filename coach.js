@@ -1072,7 +1072,7 @@ function vistaCalendarioSquadra() {
       const title = dop ? ` title="Doppio allenamento: pista + palestra"` : (multi ? ` title="${nS} sedute in questo giorno"` : (ex ? ` title="${exTip}"` : (tp === "bici" ? ` title="🚴 Giorno in bici"` : "")));
       const testo = multi ? `${s.done[i] ? "✓" : ""}${nS}` : (s.done[i] ? "✓" : (ex ? "＋" : (tp === "bici" ? "🚴" : "")));
       if (tp) return `<div class="cell ${dop ? '' : (TIPO_CELLA[tp] || '')} ${s.done[i] ? '' : (ex ? '' : 'nofatto')}" style="cursor:pointer;${bg}${ring}"${title} onclick="apriSedutaCal('${a.id}',${i},'${tp}',${off})">${testo}</div>`;
-      if (ex) return `<div class="cell off" style="${ring}"${title}>＋</div>`;
+      if (ex) return `<div class="cell off" style="cursor:pointer;${ring}"${title} onclick="apriSedutaCal('${a.id}',${i},'extra',${off})">＋</div>`;
       return `<div class="cell off"></div>`;
     }).join("");
     return `<div class="srow">
@@ -1122,16 +1122,24 @@ function apriSedutaCal(atletaId, off, tp, wkOff) {
   const iso = (typeof isoDiData === "function") ? isoDiData(d) : d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
   const sd = (typeof seduteDelGiorno === "function") ? seduteDelGiorno(iso, false, a) : [];
   const scelte = sd.filter(x => x.tipo === "pista" || x.tipo === "palestra");
-  // 2+ sedute lo stesso giorno (pista+palestra, oppure due piste dopo uno spostamento) → chiedi quale aprire
-  if (scelte.length >= 2 && typeof mostraFoglio === "function") {
+  // allenamenti IN PIÙ segnati dall'atleta quel giorno (quadratino col bordo verde)
+  const extra = ((DEMO.seduteSvolte || {})[a.id] || []).filter(sv => sv.tipo === "extra" && sv.data === iso);
+  if (extra.length && (tp === "extra" || !scelte.length) && typeof vediExtra === "function") { vediExtra(a.id, iso, null); return; }
+  // 2+ sedute lo stesso giorno (pista+palestra, due piste dopo uno spostamento, seduta + allenamento in più) → chiedi quale aprire
+  if ((scelte.length >= 2 || (scelte.length && extra.length)) && typeof mostraFoglio === "function") {
     const btns = scelte.map((s, k) => {
       const lab = (s.bici ? "🚴 Bici" : s.tipo === "pista" ? "🏃 Pista" : "🏋 Palestra") + " · giorno " + s.giorno;
       const rie = (typeof riepilogoSeduta === "function") ? riepilogoSeduta(s) : "";
       return `<button class="btn ${k === 0 ? "" : "btn-2"}" style="${k === 0 ? "" : "margin-top:8px;"}text-align:left" onclick="chiudiScheda();apriSeduta('${s.id}')">${lab}${rie ? `<span class="et" style="display:block;color:inherit;opacity:.85">${rie}</span>` : ""}</button>`;
+    }).join("") + extra.map((sv, k) => {
+      const inf = (typeof _extraInfo === "function") ? _extraInfo(sv) : { icona: "➕", titolo: "Allenamento in più", riga: "" };
+      const fc = sv.dati && sv.dati.orologio ? " · ⌚ FC" : "";
+      return `<button class="btn btn-2" style="margin-top:8px;text-align:left;border-color:var(--verde)" onclick="vediExtra('${a.id}','${iso}',${k})">➕ ${inf.icona} ${inf.titolo} · in più${fc}${inf.riga ? `<span class="et" style="display:block;color:inherit;opacity:.85">${inf.riga}</span>` : ""}</button>`;
     }).join("");
-    mostraFoglio(`<div class="foglio-top"><h3>${a.nome} · ${scelte.length} sedute</h3>
+    const n = scelte.length + extra.length;
+    mostraFoglio(`<div class="foglio-top"><h3>${a.nome} · ${n} allenamenti</h3>
         <button class="chiudi" onclick="chiudiScheda()" aria-label="Chiudi">✕</button></div>
-      <p class="et" style="margin-bottom:10px">Questo giorno ha <b>${scelte.length} sedute</b>. Quale vuoi aprire?</p>${btns}`);
+      <p class="et" style="margin-bottom:10px">Questo giorno ha <b>${scelte.length} ${scelte.length === 1 ? "seduta" : "sedute"}</b>${extra.length ? ` e <b>${extra.length} in più</b> (segnat${extra.length === 1 ? "o" : "i"} dall'atleta)` : ""}. Quale vuoi aprire?</p>${btns}`);
     return;
   }
   const s = sd.find(x => x.tipo === tp) || sd[0];
@@ -2608,7 +2616,7 @@ function vistaAdattaGruppo() {
 function apriSeduteSvolte(id) { S.sedSvolte = id; disegna(); window.scrollTo(0, 0); }
 function chiudiSeduteSvolte() { S.sedSvolte = null; disegna(); window.scrollTo(0, 0); }
 // card di UN allenamento svolto (condivisa coach + atleta): mostra tempi/misure, RPE e "non chiuse"
-function _cardSvolta(sv) {
+function _cardSvolta(sv, opts) {
   // data con il giorno della settimana: es. "Lunedì 21 settembre"
   const dl = v => { if (typeof dataLunga === "function") { const s = dataLunga(v); return s ? s.charAt(0).toUpperCase() + s.slice(1) : v; } return typeof fmtDataAnno === "function" ? fmtDataAnno(v) : v; };
   const d = sv.dati || {};
@@ -2629,6 +2637,7 @@ function _cardSvolta(sv) {
         <span class="et">${sv.rpe != null ? "RPE " + sv.rpe : ""}</span></div>
       ${testa.length ? `<p class="et" style="margin-top:6px">${testa.join(" · ")}</p>` : ""}
       ${dett}
+      ${!(opts && opts.conFc) && typeof _fcExtraRiga === "function" ? _fcExtraRiga(sv) : ""}
     </div>`;
   }
   const esito = it => {
@@ -2720,8 +2729,9 @@ function vistaSeduteSvolte() {
   if (!a) { S.sedSvolte = null; return typeof vistaAtletaDettaglio === "function" ? vistaAtletaDettaglio() : ""; }
   const lista = (((DEMO.seduteSvolte || {})[a.id]) || []).slice().sort((x, y) => x.data < y.data ? 1 : -1);
   // ogni card è toccabile → riapre la seduta dell'atleta per correggere pesi / tempi / RPE
-  const cards = lista.map(sv =>
-    `<div style="cursor:pointer" onclick="apriSedutaSvoltaCoach('${a.id}','${sv.data}','${sv.tipo}',${sv.giorno != null ? sv.giorno : "null"})">${_cardSvolta(sv)}</div>`).join("");
+  const cards = lista.map(sv => sv.tipo === "extra"
+    ? `<div style="cursor:pointer" onclick="vediExtra('${a.id}','${sv.data}',${typeof _extraIdx === "function" ? _extraIdx(a.id, sv) : 0})">${_cardSvolta(sv)}</div>`   // in più: si apre in sola lettura (con la FC)
+    : `<div style="cursor:pointer" onclick="apriSedutaSvoltaCoach('${a.id}','${sv.data}','${sv.tipo}',${sv.giorno != null ? sv.giorno : "null"})">${_cardSvolta(sv)}</div>`).join("");
   return `<button class="indietro" onclick="chiudiSeduteSvolte()">‹ Torna all'atleta</button>
     <div class="card"><h3>Allenamenti svolti · ${a.nome}</h3>
       <p class="et" style="margin-top:2px">Cosa ha davvero fatto, dal più recente${lista.length ? ` · ${lista.length} sedute` : ""}. <b>Tocca una seduta</b> per correggere pesi, tempi o RPE.</p></div>

@@ -80,7 +80,7 @@ function _fcParse(text) {
   points.sort((a, b) => a.t - b.t);
   const allHr = points.map(p => p.hr).filter(h => h != null && h > 0);
   if (!allHr.length) return { error: "Nel file non c'è la frequenza cardiaca (l'orologio/fascia non l'ha registrata)." };   // prima: grafico pieno di Infinity
-  return { points, laps, durataTot: Math.round(points[points.length - 1].t / 1000), hrMedia: allHr.length ? Math.round(allHr.reduce((a, b) => a + b, 0) / allHr.length) : null, hrMax: allHr.length ? Math.max.apply(null, allHr) : null, nFc: allHr.length };
+  return { points, laps, durataTot: Math.round(points[points.length - 1].t / 1000), hrMedia: allHr.length ? Math.round(allHr.reduce((a, b) => a + b, 0) / allHr.length) : null, hrMax: allHr.length ? Math.max.apply(null, allHr) : null, nFc: allHr.length, start: t0 };
 }
 
 // ---- parser .FIT (binario Garmin/COROS/ecc.) → stessa struttura di _fcParse ----
@@ -172,7 +172,7 @@ function _fitParse(buffer) {
     if (lapsOk.length) { lapsOk.sort((a, b) => a.start - b.start).forEach((L, i) => mk(i, L.start, L.end, L.timer, L.dist, L.avgHr, L.maxHr)); }
     else { const s = records[0].ts, e = records[records.length - 1].ts; mk(0, s, e, e - s, null, null, null); }
     const allHr = points.map(p => p.hr).filter(h => h != null && h > 0);
-    return { points, laps, durataTot: Math.round(points[points.length - 1].t / 1000), hrMedia: allHr.length ? Math.round(allHr.reduce((a, b) => a + b, 0) / allHr.length) : null, hrMax: allHr.length ? Math.max.apply(null, allHr) : null, nFc: allHr.length };
+    return { points, laps, durataTot: Math.round(points[points.length - 1].t / 1000), hrMedia: allHr.length ? Math.round(allHr.reduce((a, b) => a + b, 0) / allHr.length) : null, hrMax: allHr.length ? Math.max.apply(null, allHr) : null, nFc: allHr.length, start: (t0 + 631065600) * 1000 };   // FIT: secondi dal 31/12/1989
   } catch (e) { return { error: "Non riesco a leggere il .FIT (" + (e && e.message ? e.message : "errore") + "). Prova a esportare in TCX o GPX." }; }
 }
 
@@ -213,6 +213,233 @@ async function salvaFcSu() {
   if (typeof salvaFcDB === "function") { const ok = await salvaFcDB(aid, data, d); if (ok) { alert("✓ Frequenza cardiaca salvata sulla giornata del " + data + ": la trovi dentro la seduta."); disegna(); } }
 }
 
+// =====================================================================================
+// ALLENAMENTO IN PIÙ + file dell'orologio (v3.54)
+// · modulo VUOTO + file → lo compilo io dal file (km, passo, durata, data, corsa continua, ripetute) e l'atleta conferma
+// · modulo già SCRITTO + file → uso quello che ha scritto: riconosco le SUE ripetute e metto i tempi dove mancano
+// Il file si salva DENTRO l'extra in dati.orologio (NON dati.fc: quel nome identifica le righe-FC della giornata).
+// =====================================================================================
+function _fcMediana(a) { a = (a || []).filter(x => x != null && isFinite(x)).slice().sort((x, y) => x - y); if (!a.length) return null; const m = Math.floor(a.length / 2); return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; }
+function _isoLocale(ms) { const d = new Date(ms); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+function _arrDist(m) { return m < 1000 ? Math.round(m / 50) * 50 : Math.round(m / 100) * 100; }   // 487 → 500 · 1012 → 1000
+function _fcDistAt(P, t) { let best = null, bd = Infinity; for (const p of P) { if (p.dist == null) continue; const dd = Math.abs(p.t - t); if (dd < bd) { bd = dd; best = p.dist; } } return best; }
+function _fcDistTot(data) {
+  const sL = (data.laps || []).reduce((a, L) => a + (L.distanza > 0 ? L.distanza : 0), 0);
+  if (sL > 0) return sL;
+  const dv = (data.points || []).map(p => p.dist).filter(x => x != null);
+  return dv.length >= 2 ? Math.max.apply(null, dv) - Math.min.apply(null, dv) : 0;
+}
+// STRUTTURA dal file senza sapere cosa doveva fare: ripetute (giri veloci con recuperi più lenti in mezzo,
+// oppure tratti veloci dal GPS) raggruppate per distanza, + tratti di corsa continua.
+function _fcStrutturaLibera(data) {
+  const P = data.points || [], vel = x => x.dur > 0 ? x.dist / x.dur : 0;
+  let seg = [], fonte = null;
+  const L = (data.laps || []).filter(l => l.distanza > 0 && l.durata > 0).map(l => ({ tS: l.tStart, tE: l.tEnd, dist: l.distanza, dur: l.durata }));
+  if (L.length >= 3) {
+    const vMax = Math.max.apply(null, L.map(vel));
+    const work = L.map(x => vel(x) >= vMax * 0.8 && x.dur >= 8 && x.dur <= 1200);
+    // servono recuperi più lenti TRA i giri veloci (sennò sono i giri automatici di una corsa normale)
+    let alterna = false;
+    for (let i = 1; i < L.length - 1; i++) if (!work[i] && work.slice(0, i).some(Boolean) && work.slice(i + 1).some(Boolean)) { alterna = true; break; }
+    const vW = _fcMediana(L.filter((x, i) => work[i]).map(vel)), vR = _fcMediana(L.filter((x, i) => !work[i]).map(vel));
+    if (work.filter(Boolean).length >= 2 && alterna && vR != null && vR <= vW * 0.85) { seg = L.filter((x, i) => work[i]); fonte = "giri"; }
+  }
+  if (!seg.length) {
+    const g = _fcSegmentiVeloci(P).map(x => ({ tS: x.tS, tE: x.tE, dist: x.dist, dur: (x.tE - x.tS) / 1000 })).filter(x => x.dur >= 8 && x.dur <= 1200 && x.dist > 0);
+    if (g.length >= 2) {
+      const gaps = [];
+      for (let i = 1; i < g.length; i++) { const a = _fcDistAt(P, g[i - 1].tE), b = _fcDistAt(P, g[i].tS), dt = (g[i].tS - g[i - 1].tE) / 1000; if (a != null && b != null && dt > 0) gaps.push((b - a) / dt); }
+      if (gaps.length && _fcMediana(gaps) <= _fcMediana(g.map(vel)) * 0.75) { seg = g; fonte = "gps"; }
+    }
+  }
+  const gruppi = [];
+  seg.forEach(x => { const dR = _arrDist(x.dist), last = gruppi[gruppi.length - 1]; if (last && last.dist === dR) last.rip.push(x); else gruppi.push({ dist: dR, rip: [x] }); });
+  gruppi.forEach(gr => {
+    const gaps = []; for (let i = 1; i < gr.rip.length; i++) gaps.push((gr.rip[i].tS - gr.rip[i - 1].tE) / 1000);
+    // recupero «da scrivere»: oltre il minuto a 15″ (3′05 col tasto giro → 3′), sotto a 5″
+    const rm = gaps.length ? _fcMediana(gaps) : null;
+    gr.recSec = rm == null ? null : rm >= 75 ? Math.round(rm / 15) * 15 : Math.round(rm / 5) * 5;
+    gr.tempi = gr.rip.map(x => Math.round(x.dur * 10) / 10);
+  });
+  const c = _fcContinui(data, seg);
+  // giri automatici (1 km) uno dopo l'altro = UN solo tratto di corsa continua, non 7 righe
+  const cont = [];
+  (c.giri.length ? c.giri : c.gps).forEach(b => {
+    const l = cont[cont.length - 1];
+    if (l && b.tS - l.tE <= 20000 && !seg.some(x => x.tS >= l.tE && x.tS < b.tS)) {
+      const dT = l.durata + b.durata;
+      l.hrMedia = (l.hrMedia != null && b.hrMedia != null) ? Math.round((l.hrMedia * l.durata + b.hrMedia * b.durata) / dT) : (l.hrMedia != null ? l.hrMedia : b.hrMedia);
+      l.tE = b.tE; l.durata = dT; l.dist += b.dist;
+    } else cont.push(Object.assign({}, b));
+  });
+  return { gruppi, cont, fonte, distTot: _fcDistTot(data), durataTot: data.durataTot };
+}
+// righe del modulo → ripetute da cercare nel file (la corsa continua non è una ripetuta)
+function _fcPianoRighe(righe) {
+  const num = v => parseInt(String(v == null ? "" : v).replace(/[^\d]/g, "")) || 0;
+  const nums = v => String(v == null ? "" : v).split(/[\s;]+/).map(x => parseFloat(String(x).replace(",", "."))).filter(x => !isNaN(x));
+  const reps = [];
+  (righe || []).forEach((r, ei) => {
+    const d = num(r.distanza), n = num(r.n);
+    if (!(d > 0) || !(n > 0) || n > 60) return;
+    if (/continu/i.test(r.contenuto || "") || (n === 1 && d >= 3000)) return;
+    const t = nums(r.tempi), rec = num(r.recMin) * 60 + num(r.recSec);
+    for (let ri = 0; ri < n; ri++) reps.push({ dist: d, tempo: t[ri] != null ? t[ri] : null, ei, ri, recPrev: rec || null });
+  });
+  return reps;
+}
+function _extraSt(kind) { return kind === "corsa" ? S._extra : S._extraG; }
+function _extraRidisegnaForm(kind) { if (kind === "corsa") { if (typeof apriExtra === "function") apriExtra(); } else if (typeof _foglioExtraGen === "function") mostraFoglio(_foglioExtraGen()); }
+function _extraIsMezzo() { const a = (typeof atletaCorrente === "function") ? atletaCorrente() : null; return !!(a && typeof gruppoDi === "function" && gruppoDi(a) === "mezzo"); }
+function _extraVuoto(kind) {
+  const st = _extraSt(kind) || {}, vuoto = v => !String(v == null ? "" : v).trim();
+  if (kind === "corsa") return vuoto(st.km) && vuoto(st.passoMin) && vuoto(st.passoSec);
+  if (st.ambito === "palestra") return false;   // in palestra il file serve per durata e grafico
+  return vuoto(st.km) && (st.righe || []).every(r => vuoto(r.contenuto) && vuoto(r.distanza) && vuoto(r.n) && vuoto(r.tempi));
+}
+function _secMinSec(sec) { sec = Math.round(sec || 0); return { m: String(Math.floor(sec / 60)), s: String(sec % 60).padStart(2, "0") }; }
+// CARICA il file nel modulo «allenamento in più» (kind = "corsa" | "gen")
+function extraCaricaFc(input, kind) {
+  const file = input && input.files && input.files[0]; if (!file) return;
+  const st = _extraSt(kind); if (!st) return;
+  const isFit = /\.fit$/i.test(file.name || "");
+  const r = new FileReader();
+  r.onload = e => {
+    const data = isFit ? _fitParse(e.target.result) : _fcParse(String(e.target.result || ""));
+    if (data.error) { alert(data.error); return; }
+    data.nome = file.name;
+    const auto = _extraVuoto(kind);
+    const str = _fcStrutturaLibera(data);   // a piena risoluzione, PRIMA di alleggerire
+    const km = str.distTot > 0 ? Math.round(str.distTot / 10) / 100 : null;
+    const durMin = data.durataTot > 0 ? Math.round(data.durataTot / 60) : null;
+    if (auto) {
+      if (data.start) st.data = _isoLocale(data.start);
+      const righe = str.cont.map(b => ({ t: b.tS, r: { contenuto: "Corsa continua", distanza: String(Math.round(b.dist)), n: "1", recMin: "", recSec: "", tempi: String(Math.round(b.durata)) } }))
+        .concat(str.gruppi.map(g => { const rc = g.recSec ? _secMinSec(g.recSec) : null; return { t: g.rip[0].tS, r: { contenuto: "Ripetute", distanza: String(g.dist), n: String(g.rip.length), recMin: rc ? rc.m : "", recSec: rc ? rc.s : "", tempi: g.tempi.join(" ") } }; }))
+        .sort((a, b) => a.t - b.t).map(x => x.r);
+      if (kind === "corsa") {
+        if (km) { st.km = String(km); const ps = _secMinSec(data.durataTot / km); st.passoMin = ps.m; st.passoSec = ps.s; }
+        st.righeFc = str.gruppi.length ? righe : [];   // corsa senza ripetute: bastano km e passo
+      } else {
+        if (st.ambito !== "bici" && st.ambito !== "nuoto") st.ambito = "pista";
+        if (km && (st.ambito === "bici" || (st.ambito === "pista" && _extraIsMezzo()))) st.km = String(km);
+        if (st.ambito === "pista" && righe.length) st.righe = righe;
+      }
+    } else if (kind === "corsa") {
+      // ha scritto i km: li tengo; se manca il passo lo calcolo dalla durata del file
+      const kmS = parseFloat(String(st.km || "").replace(",", "."));
+      if (kmS > 0 && !String(st.passoMin || "").trim() && !String(st.passoSec || "").trim()) { const ps = _secMinSec(data.durataTot / kmS); st.passoMin = ps.m; st.passoSec = ps.s; }
+      st.righeFc = [];
+    }
+    if (kind === "gen" && !String(st.durata || "").trim() && durMin) st.durata = String(durMin);
+    // ripetute nel file abbinate alle righe (scritte dall'atleta o compilate da me)
+    const righe = kind === "corsa" ? (st.righeFc || []) : (st.ambito === "palestra" ? [] : (st.righe || []));
+    const piano = _fcPianoRighe(righe);
+    const ril = piano.length ? _fcRilevaRipetute(data, piano) : { rip: [], fonte: null };
+    if (!auto && kind === "gen") {   // tempi dell'orologio solo nelle righe senza tempi
+      const perRiga = {};
+      ril.rip.forEach(x => { if (x.dur > 0) (perRiga[x.ei] = perRiga[x.ei] || [])[x.ri] = x.dur; });
+      Object.keys(perRiga).forEach(ei => { const rr = st.righe[ei]; if (rr && !String(rr.tempi || "").trim()) rr.tempi = perRiga[ei].filter(v => v != null).map(v => Math.round(v * 10) / 10).join(" "); });
+      // righe di corsa CONTINUA scritte dall'atleta: in ordine, il tempo del tratto continuo del file
+      let jc = 0;
+      (st.righe || []).forEach(rr => {
+        if (!/continu/i.test(rr.contenuto || "") || jc >= str.cont.length) return;
+        const b = str.cont[jc++];
+        if (!String(rr.tempi || "").trim()) rr.tempi = String(Math.round(b.durata));
+        if (!String(rr.distanza || "").trim()) rr.distanza = String(Math.round(b.dist));
+      });
+    }
+    // modulo già scritto con un'altra data: avviso (può essere il file sbagliato), non la cambio da solo
+    const dataFile = data.start ? _isoLocale(data.start) : null;
+    data.rip = ril.rip; data.ripFonte = ril.fonte;
+    _fcDownsample(data, 600);
+    st.fc = data;
+    st.fcInfo = { auto, dataFile: (!auto && dataFile && dataFile !== st.data) ? dataFile : null, km, durataTot: data.durataTot, ripTrovate: ril.rip.length, ripPiano: piano.length, fonte: ril.fonte || str.fonte, cont: str.cont.map(b => _fcTrattoTxt(b)) };
+    st.fcSig = JSON.stringify(piano.map(x => [x.ei, x.ri, x.dist]));
+    st.fcDaConfermare = auto;
+    _extraRidisegnaForm(kind);
+  };
+  r.onerror = () => alert("Non riesco a leggere il file.");
+  if (isFit) r.readAsArrayBuffer(file); else r.readAsText(file);
+}
+function extraFcUsaData(kind) { const st = _extraSt(kind); if (!st || !st.fcInfo || !st.fcInfo.dataFile) return; st.data = st.fcInfo.dataFile; st.fcInfo.dataFile = null; _extraRidisegnaForm(kind); }
+function extraFcTogli(kind) { const st = _extraSt(kind); if (!st) return; st.fc = null; st.fcInfo = null; st.fcDaConfermare = false; st.righeFc = []; _extraRidisegnaForm(kind); }
+function extraFcConferma(kind, salva) {
+  const st = _extraSt(kind); if (!st) return;
+  st.fcDaConfermare = false;
+  if (salva) { if (kind === "corsa") salvaExtra(); else salvaExtraGen(); }
+  else _extraRidisegnaForm(kind);
+}
+// ripetute del file per le righe DEFINITIVE (se l'atleta ha cambiato le righe dopo il caricamento, le ricalcolo)
+function _fcRipPerRighe(st, righe) {
+  const d = st && st.fc; if (!d) return null;
+  const piano = _fcPianoRighe(righe);
+  const sig = JSON.stringify(piano.map(x => [x.ei, x.ri, x.dist]));
+  if (sig !== st.fcSig) { const ril = piano.length ? _fcRilevaRipetute(d, piano) : { rip: [], fonte: null }; d.rip = ril.rip; d.ripFonte = ril.fonte; st.fcSig = sig; }
+  return d;
+}
+// riquadro nel modulo: pulsante per caricare / conferma dopo la compilazione / file collegato
+function _extraFcBox(kind) {
+  const st = _extraSt(kind) || {}, i = st.fcInfo;
+  const ACC = `accept=".fit,.tcx,.gpx,.xml,application/gpx+xml,application/octet-stream"`;
+  const pick = lab => `<label class="btn btn-2" style="display:block;text-align:center;cursor:pointer;margin-top:8px">${lab}<input type="file" ${ACC} style="display:none" onchange="extraCaricaFc(this,'${kind}')"></label>`;
+  if (!st.fc || !i) {
+    return `<div class="card" style="padding:10px 12px;margin:0 0 12px;border-color:rgba(224,90,90,.35)">
+      <p class="et" style="margin:0"><b>⌚ Hai l'orologio?</b> Carica il file (.FIT, .TCX o .GPX). <b>Se il modulo è vuoto</b> lo compilo io dal file e tu confermi; <b>se l'hai già scritto</b> uso quello che hai scritto e metto i tempi che mancano.</p>
+      ${pick("📂 Carica il file dell'orologio")}</div>`;
+  }
+  const d = st.fc;
+  const righeTxt = (kind === "corsa" ? (st.righeFc || []) : (st.righe || [])).filter(r => String(r.distanza || "").trim() || String(r.contenuto || "").trim()).map(r => {
+    const t = String(r.tempi || "").split(/\s+/).filter(Boolean).map(x => _fcDur(Number(x))).join(" · ");
+    const rec = (r.recMin || r.recSec) ? ` rec ${r.recMin || 0}′${r.recSec && r.recSec !== "00" ? r.recSec : ""}` : "";
+    return /continu/i.test(r.contenuto || "") ? `🏃 ${t ? t + " " : ""}corsa continua (${_fcKm(Number(r.distanza))})` : `⏱ ${r.n || 1} × ${_fcMetri(Number(r.distanza))}${rec}${t ? " → " + t : ""}`;
+  });
+  const passo = i.km ? _fcPassoTxt(d.durataTot / i.km) : null;
+  const testa = `${i.km ? `<b>${String(i.km).replace(".", ",")} km</b> in ` : ""}<b>${_fcMMSS(d.durataTot)}</b>${passo ? ` · ${passo}` : ""} · FC media ${d.hrMedia != null ? d.hrMedia : "—"} · max ${d.hrMax != null ? d.hrMax : "—"}`;
+  if (st.fcDaConfermare) {
+    return `<div class="card" style="padding:12px;margin:0 0 12px;border-color:var(--verde);background:var(--verde-bg)">
+      <p style="margin:0 0 6px;font-weight:600;color:var(--verde)">⌚ Ho compilato l'allenamento dal file</p>
+      <p class="et" style="margin:0">${testa}</p>
+      ${righeTxt.length ? `<div style="margin-top:6px">${righeTxt.map(t => `<div class="et" style="margin:2px 0">${t}</div>`).join("")}</div>` : `<p class="et" style="margin:6px 0 0">Corsa senza ripetute.</p>`}
+      <p style="margin:10px 0 6px;font-weight:600">È questo l'allenamento che hai fatto?</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" style="flex:1 1 45%" onclick="extraFcConferma('${kind}',true)">✓ Sì, è questo · salva</button>
+        <button class="btn btn-2" style="flex:1 1 45%" onclick="extraFcConferma('${kind}',false)">✏️ No, correggo</button>
+      </div>
+      <p class="et" style="margin:6px 0 0;color:var(--txt3)">Aggiungi pure RPE e note qui sotto prima di confermare.</p></div>`;
+  }
+  const abb = i.ripPiano ? ` · ripetute riconosciute <b>${i.ripTrovate}/${i.ripPiano}</b>` : "";
+  const dl = v => { const d = new Date(v + "T12:00:00"); return isNaN(d) ? v : d.toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" }); };
+  const avvData = (i.dataFile && i.dataFile !== st.data) ? `<p class="et" style="margin:8px 0 0;color:var(--ambra,#e6a83c)">⚠ Il file è di <b>${dl(i.dataFile)}</b>, qui c'è <b>${dl(st.data)}</b>: è il file giusto?
+      <button class="btn btn-2" style="width:auto;padding:4px 10px;font-size:12px;margin-left:4px" onclick="extraFcUsaData('${kind}')">Usa la data del file</button></p>` : "";
+  return `<div class="card" style="padding:10px 12px;margin:0 0 12px;border-color:rgba(224,90,90,.45)">
+    <p class="et" style="margin:0">⌚ <b>File collegato</b>${d.nome ? " (" + _fcEsc(d.nome) + ")" : ""}: ${testa}${abb}.</p>${avvData}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+      <label class="btn btn-2" style="width:auto;padding:6px 11px;font-size:12px;cursor:pointer">📂 Sostituisci<input type="file" ${ACC} style="display:none" onchange="extraCaricaFc(this,'${kind}')"></label>
+      <button class="btn btn-2" style="width:auto;padding:6px 11px;font-size:12px" onclick="extraFcTogli('${kind}')">🗑 Togli il file</button>
+    </div></div>`;
+}
+// blocco FC di un allenamento in più già salvato (sola lettura: foglio dal calendario / allenamenti svolti)
+function _fcExtraBlocco(sv) {
+  const d = sv && sv.dati && sv.dati.orologio; if (!d || !d.points || !d.points.length) return "";
+  const el = sv.dati.elementi || [];
+  const rip = Array.isArray(d.rip) ? d.rip : [];
+  if (rip.length && sv.dati.ambito !== "palestra") return _fcSedutaBlocco({ tipo: "pista", id: "extra", atletaId: sv.atleta_id, dataISO: sv.data, elementi: el }, { data: d, soloLettura: true });
+  const km = _fcDistTot(d), c = _fcContinui(d, []), L = c.giri.length ? c.giri : c.gps;
+  return `<div class="card" style="border-color:rgba(224,90,90,.4)">
+    <p class="sez" style="margin-top:0">❤️ Frequenza cardiaca · ${_fcMMSS(d.durataTot)} · media ${d.hrMedia != null ? d.hrMedia : "—"} · max <span style="color:var(--rosso)">${d.hrMax != null ? d.hrMax : "—"}</span></p>
+    ${_fcChart(d, null)}
+    ${km > 0 && sv.dati.ambito !== "palestra" ? `<p class="et" style="margin:8px 0 0">🏃 ${_fcKm(km)} · passo medio ${_fcPassoTxt(d.durataTot / km * 1000)}${L.length ? " · corsa continua: " + L.map(b => "<b>" + _fcTrattoTxt(b) + "</b>").join(" · ") : ""}</p>` : ""}
+  </div>`;
+}
+// riga breve per le card (liste): il coach vede il riassunto completo, l'atleta solo FC media/max
+function _fcExtraRiga(sv) {
+  const d = sv && sv.dati && sv.dati.orologio; if (!d || !d.points || !d.points.length) return "";
+  const VA = _fcVistaAtleta();
+  const txt = VA ? `❤️ FC media ${d.hrMedia != null ? d.hrMedia : "—"} · max ${d.hrMax != null ? d.hrMax : "—"}` : _fcRiassuntoTxt(d, sv.dati.elementi || []);
+  return `<p class="et" style="margin:6px 0 0">${txt} <span style="color:var(--txt3)">· ⌚ dal file · tocca per il grafico</span></p>`;
+}
+
 // ---- FC legata a una giornata: blocco mostrato DENTRO la seduta (atleta e coach) ----
 // tempo "da ripetuta": sotto il minuto tengo i decimi (17.2s), sopra mm:ss (3:18)
 function _fcDur(sec) {
@@ -223,7 +450,13 @@ function _fcDur(sec) {
   return m + "'" + String(si).padStart(2, "0") + (dec ? "." + dec : "");   // 1'02.1 · 3'18
 }
 function _fcForDate(aid, date) { return (DEMO.fcSedute && DEMO.fcSedute[aid] && DEMO.fcSedute[aid][date]) || null; }
-function fcSedSel(i) { S.fcSedSel = (S.fcSedSel === i ? null : i); disegna(); }
+function fcSedSel(i) { S.fcSedSel = (S.fcSedSel === i ? null : i); _fcRidisegna(); }
+// ridisegna: se è aperto il foglio di un allenamento in più con la FC, ridisegno quello (non la pagina sotto)
+function _fcRidisegna() {
+  const v = document.getElementById("velo");
+  if (v && v.classList.contains("on") && v.querySelector("#fc-foglio") && typeof S._fcFoglio === "function") { mostraFoglio(S._fcFoglio()); return; }
+  disegna();
+}
 // ripetute della seduta, IN ORDINE (scale comprese). Se l'atleta ha segnato dei tempi tengo solo quelle
 // con tempo (= fatte davvero), altrimenti tutte le pianificate. ei/ri = elemento/ripetuta nella seduta.
 function _fcRepTimes(s) {
@@ -471,11 +704,11 @@ function fcUsaTempiOrologio(sid) {
   disegna();
   if (n && s.chiusa) alert("✓ " + n + " tempi presi dall'orologio. L'allenamento era già chiuso: tocca «Allenamento salvato ✓» in fondo per salvarli.");
 }
-function fcZoom(on) { S.fcZoom = !!on; disegna(); }
+function fcZoom(on) { S.fcZoom = !!on; _fcRidisegna(); }
 // VISTA ATLETA "tranquilla": l'atleta vede tempi, passo, grafico e picco, ma NON i giudizi (recupero, FC media
 // delle ripetute, confronti "più fatica"): evita ansie. Il coach può vederla in anteprima con 👁.
 function _fcVistaAtleta() { const io = S.utente || {}; return io.ruolo !== "coach" || !!S.fcComeAtleta; }
-function fcComeAtleta(on) { S.fcComeAtleta = !!on; S.fcSedSel = null; disegna(); }
+function fcComeAtleta(on) { S.fcComeAtleta = !!on; S.fcSedSel = null; _fcRidisegna(); }
 
 // blocco FC DENTRO l'allenamento (atleta e coach). opts.soloLettura = niente carica/togli (es. dal Monitoraggio).
 function _fcSedutaBlocco(s, opts) {
@@ -487,7 +720,7 @@ function _fcSedutaBlocco(s, opts) {
   const sid = String(s.id || "").replace(/'/g, "");
   const ACC = `accept=".fit,.tcx,.gpx,.xml,application/gpx+xml,application/octet-stream"`;
   const fileBtn = lab => `<label class="btn btn-2" style="display:block;text-align:center;cursor:pointer;margin-top:10px">${lab}<input type="file" ${ACC} style="display:none" onchange="caricaFcSeduta(this,'${sid}')"></label>`;
-  const d = _fcForDate(s.atletaId, s.dataISO);
+  const d = opts.data || _fcForDate(s.atletaId, s.dataISO);
   if (!d || !d.points || !d.points.length) {
     if (!puo || s.dataISO > oggi) return "";   // niente FC su allenamenti futuri
     return `<div class="card" style="border-color:rgba(224,90,90,.35)">

@@ -801,7 +801,7 @@ function vistaMieiAllenamenti() {
   const lista = ((a && DEMO.seduteSvolte && DEMO.seduteSvolte[a.id]) || []).slice().sort((x, y) => x.data < y.data ? 1 : -1);
   // ogni card è toccabile → riapre l'allenamento per correggere pesi / tempi
   const cards = (typeof _cardSvolta === "function") ? lista.map(sv =>
-    sv.tipo === "extra" ? _cardSvolta(sv)   // la corsa extra non si riapre come seduta
+    sv.tipo === "extra" ? `<div style="cursor:pointer" onclick="vediExtra('${sv.atleta_id || (atletaCorrente() || {}).id}','${sv.data}',${_extraIdx(sv.atleta_id || (atletaCorrente() || {}).id, sv)})">${_cardSvolta(sv)}</div>`   // l'extra si apre in sola lettura (con la FC se c'è il file)
       : `<div style="cursor:pointer" onclick="apriSedutaSvolta('${sv.data}','${sv.tipo}',${sv.giorno != null ? sv.giorno : "null"})">${_cardSvolta(sv)}</div>`).join("") : "";
   return `<div class="card"><h3>I miei allenamenti svolti</h3>
       <p class="et" style="margin-top:2px">Tutto quello che hai chiuso, dal più recente${lista.length ? ` · ${lista.length} allenamenti` : ""}. <b>Tocca un allenamento</b> per rivederlo o correggere pesi e tempi.</p></div>
@@ -845,10 +845,16 @@ function _extraInfo(sv) {
     return { icona: "🏃", titolo: "Corsa extra", riga: escH(parti.join(" · ")), dettaglio: [] };   // testo dell'atleta: escapato (va in innerHTML)
   }
   const MAP = { palestra: ["🏋", "Palestra extra"], bici: ["🚴", "Bici extra"], nuoto: ["🏊", "Nuoto extra"], pista: ["🏃", "Pista extra"] };
-  const [icona, titolo] = MAP[d.ambito] || MAP.pista;
+  const [icona, titolo] = MAP[d.ambito] || ((d.km != null && d.km !== "") ? ["🏃", "Corsa extra"] : MAP.pista);
   const dettaglio = [];
   (d.elementi || []).forEach(e => {
     const lab = e.contenuto || e.mezzo || "lavoro";
+    // corsa continua (anche quella presa dal file dell'orologio): «5,26 km in 29:04»
+    if (/continu/i.test(lab) && (!e.ripetute || e.ripetute === 1) && e.distanza > 0) {
+      const t = (e.tempi || []).filter(v => v != null && v !== "")[0];
+      dettaglio.push(`${lab} ${e.distanza >= 1000 ? (e.distanza / 1000).toFixed(2).replace(".", ",") + " km" : e.distanza + " m"}${t != null ? " in " + fmtT(t) : ""}`);
+      return;
+    }
     const quant = (e.ripetute && e.distanza) ? ` ${e.ripetute}×${e.distanza} m` : (e.distanza ? ` ${e.distanza} m` : "");
     const rec = e.recupero ? ` · rec ${e.recupero}` : "";
     const f = (e.tempi || []).filter(v => v != null && v !== "");
@@ -864,6 +870,7 @@ function _extraInfo(sv) {
   });
   const sintesi = [];
   if (d.km != null && d.km !== "") sintesi.push(d.km + " km");
+  if (d.passoSec && typeof _mzMMSS === "function") sintesi.push(_mzMMSS(d.passoSec) + "/km");
   if (d.dislivello != null && d.dislivello !== "") sintesi.push(d.dislivello + " m D+");
   if (dettaglio.length) sintesi.push(dettaglio.length === 1 ? dettaglio[0] : dettaglio.length + " lavori");
   if (sv.durata_min) sintesi.push("~" + sv.durata_min + "′");
@@ -946,6 +953,7 @@ function _foglioExtraGen() {
     <div class="foglio-top"><h3>➕ Allenamento in più</h3>
       <button class="chiudi" onclick="chiudiScheda()" aria-label="Chiudi">✕</button></div>
     <p class="et" style="margin-bottom:10px">Un allenamento fatto <b>in più</b> rispetto al programma. Lo scrivi come i tuoi allenamenti (con tempi/distanze/peso), l'allenatore lo vede come «in più» e le distanze restano tracciate. (Non toglie e non aggiunge presenze.)</p>
+    ${typeof _extraFcBox === "function" ? _extraFcBox("gen") : ""}
     <label class="lab">Quando l'hai fatto</label>
     <input type="date" value="${esc(e.data)}" onchange="S._extraG.data=this.value" style="margin-top:6px;margin-bottom:12px">
     <label class="lab">Dove</label>
@@ -979,9 +987,12 @@ function salvaExtraGen() {
     const a = (typeof atletaCorrente === "function") ? atletaCorrente() : null;
     const showKm = (ambito === "bici") || (ambito === "pista" && a && typeof gruppoDi === "function" && gruppoDi(a) === "mezzo");
     if (showKm) { ex.km = _exNum(e.km); ex.dislivello = _exInt(e.dislivello); }
-    ex.elementi = (e.righe || []).filter(r => (r.contenuto || "").trim() || _exInt(r.distanza) || _exNums(r.tempi).length).map(r => ({ contenuto: (r.contenuto || "").trim(), distanza: _exInt(r.distanza), ripetute: _exInt(r.n), recupero: _recTxt(r.recMin, r.recSec), tempi: _exNums(r.tempi) }));
+    const righeOk = (e.righe || []).filter(r => (r.contenuto || "").trim() || _exInt(r.distanza) || _exNums(r.tempi).length);
+    ex.elementi = righeOk.map(r => ({ contenuto: (r.contenuto || "").trim(), distanza: _exInt(r.distanza), ripetute: _exInt(r.n), recupero: _recTxt(r.recMin, r.recSec), tempi: _exNums(r.tempi) }));
     if (!ex.elementi.length && !(ex.km > 0)) { alert("Aggiungi un lavoro oppure i km."); return; }
+    if (e.fc && typeof _fcRipPerRighe === "function") ex.orologio = _fcRipPerRighe(e, righeOk);   // ripetute del file = righe salvate
   }
+  if (ambito === "palestra" && e.fc) { e.fc.rip = []; ex.orologio = e.fc; }   // in palestra: solo grafico e durata
   if (typeof salvaExtraDB === "function") salvaExtraDB(aid, ex);
   S._extraG = null;
   if (typeof chiudiScheda === "function") chiudiScheda();
@@ -991,11 +1002,22 @@ function salvaExtraGen() {
 // apre (sola lettura) il dettaglio di un extra fatto in un dato giorno (dal calendario)
 function vediExtraGiorno(dataISO, idx) {
   const a = (typeof atletaCorrente === "function") ? atletaCorrente() : null; if (!a) return;
-  const ex = ((DEMO.seduteSvolte && DEMO.seduteSvolte[a.id]) || []).filter(sv => sv.tipo === "extra" && sv.data === dataISO);
-  const sv = ex[idx]; if (!sv) return;
-  mostraFoglio(`<div class="foglio-top"><h3>Allenamento in più</h3>
+  vediExtra(a.id, dataISO, idx);
+}
+function _extraDelGiorno(aid, dataISO) { return ((DEMO.seduteSvolte && DEMO.seduteSvolte[aid]) || []).filter(sv => sv.tipo === "extra" && sv.data === dataISO); }
+function _extraIdx(aid, sv) { return _extraDelGiorno(aid, sv.data).indexOf(sv); }
+// foglio (sola lettura) con gli allenamenti in più di un giorno — idx null = tutti quelli del giorno
+function vediExtra(aid, dataISO, idx) {
+  const ex = _extraDelGiorno(aid, dataISO);
+  const lst = (idx == null || idx < 0) ? ex : [ex[idx]].filter(Boolean);
+  if (!lst.length) { alert("Nessun allenamento in più in questo giorno."); return; }
+  const a = (DEMO.atleti || []).find(x => x.id === aid);
+  const coach = S.utente && S.utente.ruolo === "coach";
+  S.fcSedSel = null;
+  S._fcFoglio = () => `<div id="fc-foglio"></div><div class="foglio-top"><h3>${lst.length > 1 ? lst.length + " allenamenti in più" : "Allenamento in più"}${coach && a ? " · " + escH(a.nome) : ""}</h3>
     <button class="chiudi" onclick="chiudiScheda()" aria-label="Chiudi">✕</button></div>
-    ${typeof _cardSvolta === "function" ? _cardSvolta(sv) : ""}`);
+    ${lst.map(sv => (typeof _cardSvolta === "function" ? _cardSvolta(sv, { conFc: true }) : "") + (typeof _fcExtraBlocco === "function" ? _fcExtraBlocco(sv) : "")).join("")}`;
+  mostraFoglio(S._fcFoglio());
 }
 
 function calMesociclo() {
