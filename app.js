@@ -138,7 +138,6 @@ const MENU_COACH = [
     ["screening", "Screening"], ["andamento-pista", "Andamento pista"], ["andamento-palestra", "Andamento palestra"], ["carico", "Carico e forma"], ["infortuni", "Infortuni"], ["prevenzione", "Prevenzione"], ["presenze", "Presenze"], ["diario-c", "Diario"], ["extra-c", "Allenamenti in più"]] },
   { g: "Librerie", ic: "▤", subs: [["lib-sala", "Sala"], ["lib-mobilita", "Mobilità"], ["lib-video", "Video"], ["lib-plio", "Pliometria"], ["esercizi-speciali", "Esercizi speciali"]] },
   { k: "gare", ic: "★", l: "Gare" },
-  { k: "wrapped", ic: "🎉", l: "Metis Wrapped" },
   { k: "report", ic: "✉", l: "Report settimanale" },
   { k: "dati", ic: "⇅", l: "Import / Export" },
   { k: "aiuto", ic: "?", l: "Guida e glossario" }
@@ -407,7 +406,6 @@ function vistaOggi() {
       </div>`;
 
   return `
-  ${typeof wrapBannerAtleta === "function" ? wrapBannerAtleta() : ""}
   ${cardOggi}
   ${typeof _bannerCoda === "function" ? _bannerCoda() : ""}
   ${typeof _bottoneNotifiche === "function" ? _bottoneNotifiche() : ""}
@@ -857,7 +855,7 @@ const TOUR_COACH = [
   ["◍", "Monitoraggio", "In <b>Monitoraggio</b>: <b>Screening</b>, <b>Andamento pista</b> (tempi per distanza, con la FC media e le ripetute degli allenamenti in più segnate ➕), <b>Andamento palestra</b>, <b>Carico e forma</b> (ACWR, TSB: contano anche gli allenamenti in più), <b>Presenze</b>, <b>Diario</b>, <b>Infortuni</b> e la nuova voce <b>Allenamenti in più</b> (chi, quanti km, minuti, RPE e FC media).", ["Andamento pista con FC e ➕ in più", "Carico e forma: ACWR / TSB", "«Allenamenti in più»: km, minuti, FC"], "monitoraggio"],
   ["◭", "Analisi e Test", "In <b>Analisi</b> trovi Velocità target, Profilo F-V, Stima 1RM, Traino, Monitoraggio VBT, Drop Jump/RSI, i test del mezzofondo (lattato, velocità critica, ritmi) e la batteria Test. Ogni test ha «Come si fa» con video.", ["Profilo F-V, Velocità target, VBT…", "Test mezzofondo: lattato, velocità critica", "Ogni test ha «come si fa» col video"], "analisi"],
   ["🔔", "Notifiche — non ti sfugge nulla", "La <b>campanella</b> ti avvisa quando un atleta segnala un <b>fastidio</b>, o ha un <b>calo di condizione</b> o l'<b>ACWR</b> fuori range. Un doppio controllo oltre ai cruscotti.", ["Avviso se un atleta ha un fastidio", "O un calo di condizione / ACWR alto", "«✓ Visto» per gestirli"], "notifiche"],
-  ["🧑‍🏫", "Allenatori, Gare e Wrapped", "In <b>Allenatori</b> aggiungi gli altri tecnici della società. In <b>Gare</b> metti il calendario gare per gruppo (i risultati aggiornano i PB in gara). <b>Metis Wrapped</b> crea le carte della stagione di ogni atleta da condividere.", ["«Allenatori»: aggiungi i tecnici", "«Gare»: calendario e risultati", "«Wrapped»: la stagione in carte"], ""],
+  ["🧑‍🏫", "Allenatori e Gare", "In <b>Allenatori</b> aggiungi gli altri tecnici della società. In <b>Gare</b> metti il calendario gare per gruppo: i risultati degli atleti aggiornano i loro PB in gara.", ["«Allenatori»: aggiungi i tecnici", "«Gare»: calendario e risultati"], ""],
   ["⇅", "Report ed Export", "Il <b>Report settimanale</b> riassume la settimana della squadra. Nel dettaglio atleta c'è il <b>Report PDF completo</b> (storico test, grafici, programma per mesociclo); in <b>Import/Export</b> il backup e il Report Excel.", ["Report settimanale della squadra", "Report PDF completo dell'atleta", "Export Excel e backup"], "report"],
   ["✉", "Scrivi a Metis", "In fondo al menu c'è <b>Scrivi a Metis</b>: un messaggio diretto ad Ale per segnalare un <b>errore</b> dell'app o <b>migliorie</b> che si possono apportare (o se vuoi mandare un <b>saluto</b>… ma ti costerà una pizza 🍕).", ["Segnala un bug o cosa non va", "Proponi un'idea per migliorare", "…o un saluto (offri la pizza 🍕)"], "metis"],
   ["?", "Guida e glossario", "Dubbi su un termine (ACWR, RSI, TUT…)? È tutto in <b>Guida e glossario</b>, dove puoi anche rivedere questo tutorial. Buon lavoro! 💪", ["Tutti i termini spiegati semplici", "Rivedi il tutorial da qui"], "guida"]
@@ -1142,7 +1140,6 @@ function disegna() {
   else if (coach && S.vista === "fv") corpo = vistaProfiloFV();
   else if (coach && S.vista === "andamento-pista") corpo = vistaAndamentoPista();
   else if (coach && S.vista === "andamento-palestra") corpo = vistaAndamentoPalestra();
-  else if (coach && S.vista === "wrapped" && typeof vistaWrapped === "function") corpo = vistaWrapped();
   else if (S.vista === "import-fc") {   // vecchia finestra a sé: ora la FC sta DENTRO la seduta → porto all'andamento pista in modalità Frequenza
     S.vista = coach ? "andamento-pista" : "andamento";
     if (typeof andaPistaState !== "undefined") { andaPistaState.fc = true; andaPistaState.seg = false; andaPistaState.fk = false; }
@@ -1172,7 +1169,6 @@ function disegna() {
   else if (!coach && S.vista === "presenze") corpo = vistaPresenze();
   else if (!coach && S.vista === "impostazioni") corpo = vistaImpostazioni();
   else if (!coach && S.vista === "andamento") corpo = vistaAndamentoAtleta();
-  else if (!coach && S.vista === "wrapped" && typeof vistaWrappedAtleta === "function") corpo = vistaWrappedAtleta();
   else if (LIB[S.vista]) corpo = vistaLibreria(LIB[S.vista][0], LIB[S.vista][1]);
   else if (S.vista === "lib-video") corpo = vistaLibreriaVideo();
   else if (S.vista === "gare") corpo = vistaGare();
