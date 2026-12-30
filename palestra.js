@@ -235,7 +235,7 @@ function palAddGiorno() {
   if ((m.giorni || []).length >= MAX_GIORNI_PROG) return;   // massimo 12 giorni (anche doppie sedute nello stesso giorno)
   m.giorni.push(palGiornoVuoto());
   S.palGiorno = m.giorni.length - 1;
-  savePalestra(); disegna(); window.scrollTo(0, 0);
+  savePalestra(); disegna();   // resto dove sono (prima tornava in cima a ogni giorno aggiunto)
 }
 function palDelGiorno(i) {
   const m = palestraInit().mesocicli[S.palMeso];
@@ -243,7 +243,7 @@ function palDelGiorno(i) {
   if (typeof confirm === "function" && !confirm(`Rimuovere il Giorno ${i + 1} e tutto il suo contenuto?`)) return;
   m.giorni.splice(i, 1);
   if (S.palGiorno >= m.giorni.length) S.palGiorno = m.giorni.length - 1;
-  savePalestra(); disegna(); window.scrollTo(0, 0);
+  savePalestra(); disegna();
 }
 // tab dei giorni palestra: pulsanti + «＋» (fino a 12) + rimuovi il giorno corrente
 function tabGiorniPal(m) {

@@ -1523,7 +1523,7 @@ function pistaAddGiorno() {
   if ((m.giorni || []).length >= MAX_GIORNI_PROG) return;   // massimo 12 giorni (anche doppie sedute nello stesso giorno)
   m.giorni.push(giornoVuoto());
   S.pistaGiorno = m.giorni.length - 1;
-  savePista(); disegna(); window.scrollTo(0, 0);
+  savePista(); disegna();   // resto dove sono (prima tornava in cima a ogni giorno aggiunto)
 }
 function pistaDelGiorno(i) {
   const m = pistaInit().mesocicli[S.pistaMeso];
@@ -1531,7 +1531,7 @@ function pistaDelGiorno(i) {
   if (typeof confirm === "function" && !confirm(`Rimuovere il Giorno ${i + 1} e tutto il suo contenuto?`)) return;
   m.giorni.splice(i, 1);
   if (S.pistaGiorno >= m.giorni.length) S.pistaGiorno = m.giorni.length - 1;
-  savePista(); disegna(); window.scrollTo(0, 0);
+  savePista(); disegna();
 }
 // ---------- COPIA GIORNO: copia tutto il contenuto di un giorno su un altro (stesso mesociclo) ----------
 // un giorno ha contenuto reale? (righe compilate o plio/core/speciali) — generico per pista e palestra
