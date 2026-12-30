@@ -155,7 +155,87 @@ const _TUT_SCREENS = {
     <div class="tc"><div style="font-size:11px;color:#7a8598">Un messaggio diretto ad Ale</div>
       <div style="margin-top:6px;border:1px dashed #c8cfdd;border-radius:8px;padding:9px;font-size:11px;color:#4a5364;min-height:46px">Ciao Ale! Ho trovato un piccolo bug… 🐛</div></div>
     <button class="tut-mini" style="background:#5a4a8a;align-self:center">📨 Invia a Metis</button>
-    <div style="font-size:9px;color:#7a8598;text-align:center">bug, idee… o un saluto (con pizza 🍕)</div>`)
+    <div style="font-size:9px;color:#7a8598;text-align:center">bug, idee… o un saluto (con pizza 🍕)</div>`),
+  // ---- NUOVE (v3.55) ----
+  orologio: () => {
+    const sel = _tutIState().rip;
+    const rr = [["R1", "1'40", 169, 123], ["R2", "1'37", 170, 128], ["R3", "1'33", 171, 139]];
+    const bande = [[30, 58], [92, 120], [154, 182]];
+    const pts = "4,62 18,60 30,34 44,16 58,18 72,48 90,58 94,32 106,15 120,17 134,46 150,56 156,30 168,13 182,15 194,44";
+    return _tf("❤️ Frequenza cardiaca", "#a8321f", `
+      <div class="tc" style="padding:8px"><svg viewBox="0 0 200 70" style="width:100%">${bande.map((b, i) => `<rect x="${b[0]}" y="4" width="${b[1] - b[0]}" height="62" rx="3" fill="${sel === i ? "#2f6fd6" : "#2f6fd6"}" opacity="${sel === i ? ".35" : ".14"}"/>`).join("")}
+        <polyline points="${pts}" fill="none" stroke="${_TR}" stroke-width="2.2"/></svg>
+        <div style="font-size:9px;color:#7a8598;text-align:center">le ripetute evidenziate (dai giri dell'orologio)</div></div>
+      ${rr.map((r, i) => `<div class="tut-arow ${sel === i ? "on" : ""}" onclick="tutSet('rip',${i})"><b style="width:22px">${r[0]}</b><span style="flex:1">${r[1]}</span><b style="color:${_TR}">${r[2]}</b><span style="font-size:10px;color:#7a8598;margin-left:6px">1′→${r[3]}</span></div>`).join("")}
+      ${sel != null ? `<div class="tc tut-in" style="font-size:11px">Dopo 1′ di recupero la FC scende di <b>${rr[sel][2] - rr[sel][3]} battiti</b>: più scende, meglio recupera.</div>` : _hint("tocca una ripetuta")}`);
+  },
+  extra: () => {
+    const st = _tutIState().extra || "vuoto";
+    if (st === "salvato") return _tf("➕ Allenamento in più", _TG, `
+      <div class="tc tut-in" style="text-align:center;padding:20px 12px"><div style="font-size:32px">✅</div><div style="font-weight:700;margin-top:4px">Salvato!</div>
+        <div style="font-size:10px;color:#7a8598;margin-top:4px">si aggiunge ai tuoi km · l'allenatore lo vede nel calendario</div></div>
+      <button class="tut-mini" style="background:#8a94a3;align-self:center" onclick="tutReset('extra')">↺ rivedi</button>`);
+    if (st === "file") return _tf("➕ Allenamento in più", _TG, `
+      <div class="tc tut-in" style="border-color:#bfe3ca;background:#eaf6ee"><div style="font-weight:700;color:${_TG};font-size:11.5px">⌚ Ho compilato dal file</div>
+        <div style="font-size:11px;margin-top:4px"><b>9,68 km</b> in <b>69'40</b> · FC media 126</div>
+        <div style="font-size:10.5px;margin-top:5px">🏃 29' corsa continua (5,3 km)<br>⏱ 5 × 500 m rec 3′ → 1'40 · 1'37 · 1'40 · 1'37 · 1'33</div>
+        <div style="font-weight:700;font-size:11px;margin-top:7px">È questo l'allenamento?</div></div>
+      <button class="tut-mini tut-in" style="background:${_TG};align-self:center" onclick="tutSet('extra','salvato')">✓ Sì, è questo · salva</button>
+      ${_hint("se c'è qualcosa da sistemare: «No, correggo»")}`);
+    return _tf("➕ Allenamento in più", _TG, `
+      <div class="tc"><div style="font-size:10px;color:#7a8598">Km · passo · RPE · note</div><div class="tut-line" style="width:70%"></div><div class="tut-line" style="width:50%"></div><div class="tut-line" style="width:60%"></div></div>
+      <button class="tut-mini" style="background:#a8321f;align-self:center" onclick="tutSet('extra','file')">📂 Carica il file dell'orologio</button>
+      ${_hint("modulo vuoto + file = si compila da solo")}`);
+  },
+  andamento: () => _tf("📈 Il mio andamento", _TA, `
+    <div class="tc"><div style="font-size:10px;color:#7a8598">500 m · tempi (più in basso = meglio)</div>
+      <svg viewBox="0 0 190 60" style="width:100%;margin-top:4px"><polyline points="8,14 52,22 96,30 140,38 182,48" fill="none" stroke="#4d9aff" stroke-width="2.4"/><polyline points="8,8 52,16 96,22 140,30 182,40" fill="none" stroke="#e05a5a" stroke-width="2"/></svg></div>
+    ${[["02/12", "1:41.2", ""], ["09/12", "1:38.5", ""], ["16/12", "1:33.7", "➕"]].map(r => `<div class="tc" style="display:flex;justify-content:space-between;padding:7px 12px;font-size:11px"><span>${r[0]} ${r[2] ? `<b style="color:${_TG}">${r[2]}</b>` : ""}</span><b style="color:#4d9aff">${r[1]}</b></div>`).join("")}
+    <div style="font-size:9px;color:#7a8598;text-align:center">➕ = ripetute di un allenamento in più</div>`),
+  oggicoach: () => {
+    const open = _tutIState().madre;
+    const chip = (n, ok) => `<span style="display:inline-block;font-size:10px;padding:3px 8px;border-radius:10px;margin:2px;border:1px solid ${ok ? _TG : _TY};color:${ok ? _TG : _TY};background:${ok ? "#eaf6ee" : "#fdf3df"}">${ok ? "✓ " : ""}${n}</span>`;
+    if (open) return _tf("Programma madre", _TA, `
+      <div class="tc tut-in" style="font-size:10.5px"><b>🔥 Riscaldamento · in ordine</b>
+        <div style="margin-top:4px"><b>1. Corsa</b> 10′ lenta</div>
+        <div style="margin-top:3px"><b>2. Andature</b><br>skip A · skip B · calciata · passo saltellato</div>
+        <div style="margin-top:3px"><b>3. Mobilità</b> anche · caviglie</div></div>
+      <div class="tc tut-in" style="font-size:10.5px"><b>🦘 Pliometria</b> 3×10 balzi · <b>⚡ Speciali</b> 4×30 m<br><b>🏃 Lavori</b> 6×60 m @95% rec 4′</div>
+      <button class="tut-mini" style="background:#8a94a3;align-self:center" onclick="tutReset('madre')">‹ torna a Oggi</button>`);
+    return _tf("Oggi · coach", _TA, `
+      <div class="tc"><div style="font-size:10px;color:#7a8598;margin-bottom:3px">📓 Diario</div>${chip("Marco", 1)}${chip("Sara", 0)}${chip("Luca", 1)}${chip("Anna", 1)}</div>
+      <div class="tc"><div style="font-size:10px;color:#7a8598;margin-bottom:3px">🏃 Allenamento</div>${chip("Marco", 1)}${chip("Sara", 0)}${chip("Luca", 0)}${chip("Anna", 1)}</div>
+      <div class="tc" style="cursor:pointer;border-color:#9bbcf0" onclick="tutSet('madre',1)"><b style="font-size:11px">📋 Programma madre di oggi</b><div style="font-size:10px;color:#7a8598;margin-top:2px">🏃 Pista · 6×60 m @95% · rec 4′</div></div>
+      ${_hint("verde = fatto · giallo = da fare · tocca il madre")}`);
+  },
+  riepilogo: () => _tf("📋 Riepilogo di oggi", _TA, `
+    <div class="tc" style="display:flex;justify-content:space-between;align-items:center;padding:6px 10px"><b>‹</b><span style="font-size:11px">mercoledì 30 dicembre</span><b style="color:#c8cfdd">›</b></div>
+    <div class="tc"><div style="display:flex;justify-content:space-between"><b style="font-size:11.5px">Marco B.</b><b style="color:${_TY};font-size:11px">RPE 7</b></div><div style="font-size:10.5px;margin-top:3px">6×60 m <b>7.05 · 7.02 · 6.98</b></div></div>
+    <div class="tc" style="border-color:#f0b9b0"><div style="display:flex;justify-content:space-between"><b style="font-size:11.5px">Sara M.</b><b style="color:${_TR};font-size:11px">RPE 8</b></div><div style="font-size:10px;color:${_TR};margin-top:3px">⚠ fastidio segnalato</div></div>
+    <div style="font-size:9px;color:#7a8598;text-align:center">con ‹ › rivedi anche i giorni passati</div>`),
+  mesocicli: () => {
+    const arch = _tutIState().arch;
+    if (arch) return _tf("📦 Mesocicli terminati", "#5a6472", `
+      ${[["Meso 1", "set → ott"], ["Meso 2", "ott → nov"]].map(m => `<div class="tc tut-in" style="display:flex;justify-content:space-between"><b style="font-size:11.5px">🔒 ${m[0]}</b><span style="font-size:10px;color:#7a8598">${m[1]}</span></div>`).join("")}
+      <div style="font-size:9px;color:#7a8598;text-align:center">restano salvati, in sola lettura</div>
+      <button class="tut-mini" style="background:#8a94a3;align-self:center" onclick="tutReset('arch')">‹ torna al mesociclo in corso</button>`);
+    return _tf("Programma · Pista", _TA, `
+      <div style="display:flex;gap:5px;flex-wrap:wrap">${_pill("Meso 3 ● in corso", _TA)}${_pill("Meso 4 da programmare", "#8a94a3")}${_pill("＋", "#5a6472")}${_pill("⧉ copia", "#5a6472")}</div>
+      <div class="tc"><b style="font-size:11.5px">Giorni</b><div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:5px">${["Lun", "Mar", "Gio", "Ven", "Sab", "Lun 2ª"].map(d => `<span style="font-size:9.5px;background:#eef2f8;border-radius:6px;padding:3px 6px">${d}</span>`).join("")}</div>
+        <div style="font-size:9.5px;color:#7a8598;margin-top:5px">fino a 12 giorni · anche doppie sedute</div></div>
+      <button class="tut-mini" style="background:#5a6472;align-self:center" onclick="tutSet('arch',1)">📦 Mesocicli terminati (2)</button>
+      ${_hint("si apre sul mesociclo in corso")}`);
+  },
+  calsquadra: () => {
+    const sel = _tutIState().cal;
+    const col = { p: "#2f6fd6", g: "#b5761f", x: "#e6ecf5" };
+    const righe = [["Marco", "p p x g p x x"], ["Sara", "p x p g x p x"], ["Luca", "p p x g E x x"]];
+    const cella = (c, r, i) => c === "E" ? `<div onclick="tutSet('cal',1)" style="cursor:pointer;width:18px;height:18px;border-radius:5px;background:#e6ecf5;box-shadow:0 0 0 2px ${_TG};font-size:11px;font-weight:800;color:${_TG};display:flex;align-items:center;justify-content:center">＋</div>`
+      : `<div style="width:18px;height:18px;border-radius:5px;background:${col[c]}"></div>`;
+    return _tf("Calendario squadra", _TA, `
+      <div class="tc" style="padding:8px">${righe.map(r => `<div style="display:flex;align-items:center;gap:4px;margin:4px 0"><span style="width:38px;font-size:10px;font-weight:700">${r[0]}</span>${r[1].split(" ").map((c, i) => cella(c, r, i)).join("")}</div>`).join("")}</div>
+      ${sel ? `<div class="tc tut-in" style="font-size:10.5px"><b>➕ Luca · corsa extra</b><br>9,7 km · 70′ · RPE 7 · ❤️ FC media 126<br><span style="color:#7a8598">grafico e ripetute dentro</span></div>` : _hint("tocca il quadratino col bordo verde")}`);
+  }
 };
 
 function _tutMock(key) {

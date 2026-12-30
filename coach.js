@@ -55,25 +55,140 @@ function chipsGruppi() {
 // testo compatto di una riga di programma (pista vel/lanci/mezzo o palestra) — per la vista "Oggi"
 function _txtRigaProg(r, g, tipo) {
   if (!r) return "";
+  if (tipo !== "palestra" && (String(r.bMin || "").trim() || (r.bTipo && r.bTipo !== "continuo"))) return `🚴 ${r.contenuto ? r.contenuto + " · " : ""}${r.bMin ? r.bMin + "′ " : ""}${r.bTipo || ""}${r.bRpe ? " · RPE " + r.bRpe : ""}${r.bFc ? " · FC " + r.bFc : ""}${r.rec ? " · rec " + r.rec : ""}`.trim();
   if (tipo === "palestra") return `${r.esercizio || ""}${(r.serie && r.rep) ? " " + r.serie + "×" + r.rep : ""}${r.perc ? " @" + r.perc + "%" : ""}${r.tut ? " · TUT " + r.tut : ""}${r.rec ? " · rec " + r.rec : ""}`.trim();
   if (g === "lanci") return `${r.mezzo || r.contenuto || ""}${r.kg ? " " + r.kg + "kg" : ""}${r.n ? " ×" + r.n : ""}${r.tipo ? " (" + r.tipo + ")" : ""}${r.rec ? " · rec " + r.rec : ""}`.trim();
   if (g === "mezzo") return `${r.mezzo || r.contenuto || ""}${(Number(r.distanza) > 0) ? " " + (Number(r.n) > 0 ? r.n + "×" : "") + r.distanza + "m" : ""}${r.min ? " " + r.min + "′" : ""}${r.rec ? " · rec " + r.rec : ""}`.trim();
   return `${r.contenuto || ""}${(r.distanza && r.n) ? " " + r.n + "×" + r.distanza + "m" : ""}${r.perc ? " @" + r.perc + "%" : ""}${r.rec ? " · rec " + r.rec : ""}`.trim();
 }
-// righe del programma MADRE del gruppo per OGGI (solo la giornata), per un tipo → {giorno, righe} o null
-function _madreRigheOggi(g, tipo, oggi) {
-  const prog = tipo === "palestra" ? ((typeof palDi === "function") ? palDi(g) : null) : ((typeof pistaDi === "function") ? pistaDi(g) : null);
-  const pa = (typeof mesoAttivo === "function") ? mesoAttivo(prog, oggi, false) : null;
-  if (!pa) return null;
-  const wd = GG_ISO[wdIdx(oggi)];
-  let found = null;
+// giorni del programma MADRE del gruppo che cadono in una data, per un tipo (TUTTI: doppie sedute comprese)
+// → [{ giorno, g, righe, nota, focus, bici }]
+function _madreGiorniData(gk, tipo, data) {
+  const prog = tipo === "palestra" ? ((typeof palDi === "function") ? palDi(gk) : null) : ((typeof pistaDi === "function") ? pistaDi(gk) : null);
+  const pa = (prog && typeof mesoAttivo === "function") ? mesoAttivo(prog, data, false) : null;
+  if (!pa) return [];
+  const wd = GG_ISO[wdIdx(data)], out = [];
   (pa.m.giorni || []).forEach((gi, idx) => {
     if ((gi.giornoSett || "") !== wd) return;
     const sett = gi.settimane && gi.settimane[pa.settIdx];
     const righe = (sett && sett.righe) || [];
-    if (righe.length) found = { giorno: idx + 1, righe };
+    const altro = (typeof riscLista === "function" && riscLista(gi).length) || ["plio", "core", "speciali"].some(k => (gi[k] || []).some(r => r && r.es));
+    if (righe.some(r => _txtRigaProg(r, gk, tipo)) || altro) out.push({ giorno: idx + 1, g: gi, righe, nota: (sett && sett.nota) || "", focus: pa.m.focus || "", bici: !!gi.bici });
   });
-  return found;
+  return out;
+}
+// righe del programma MADRE per una data (tutti i giorni di quel giorno della settimana) → {giorno, righe} o null
+function _madreRigheOggi(g, tipo, oggi) {
+  const gi = _madreGiorniData(g, tipo, oggi).filter(x => x.righe.length);
+  if (!gi.length) return null;
+  return { giorno: gi[0].giorno, giorni: gi.map(x => x.giorno), righe: gi.reduce((t, x) => t.concat(x.righe), []) };
+}
+// righe del programma di UN ATLETA per una data (personale/madre + override + modifica di quel giorno), tutti i giorni
+function _righeAtletaData(a, data, tipo) {
+  if (!a) return [];
+  // come seduteDelGiorno: la modifica «solo oggi» sostituisce le sedute del tipo d'origine con la sua (anche di altro tipo)
+  const mod = (typeof _modApprovataDi === "function") ? _modApprovataDi(a.id, data) : null;
+  const righeMod = (mod && mod.tipo === tipo) ? (mod.righe || []) : [];
+  if (mod && (!mod.orig || mod.orig === tipo)) return JSON.parse(JSON.stringify(righeMod));
+  const prog = tipo === "palestra" ? _progPal(a) : _progPista(a);
+  const pa = (prog && typeof mesoAttivo === "function") ? mesoAttivo(prog, data, false) : null;
+  let out = [];
+  if (pa) {
+    const wd = GG_ISO[wdIdx(data)], mi = (prog.mesocicli || []).indexOf(pa.m);
+    (pa.m.giorni || []).forEach((g, gi) => {
+      if (giornoSettEff(a, tipo, gi, g, pa.settIdx) !== wd) return;
+      const sett = g.settimane && g.settimane[pa.settIdx];
+      out = out.concat(overrideRighe(a, tipo, mi, gi, pa.settIdx) || (sett && sett.righe) || []);
+    });
+  }
+  return JSON.parse(JSON.stringify(righeMod.concat(out)));
+}
+function _escO(v) { return String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;"); }
+// riquadro compatto di UN giorno del madre (riscaldamento in breve, plio/speciali, lavori uno per riga)
+function _madreGiornoBox(x, gk, tipo) {
+  const g = x.g, risc = (typeof riscLista === "function") ? riscLista(g) : [];
+  const n = k => (g[k] || []).filter(r => r && r.es).length;
+  const agg = [n("plio") ? `🦘 Pliometria · ${n("plio")}` : "", n("speciali") ? `⚡ Esercizi speciali · ${n("speciali")}` : "", n("core") ? `🧱 Core · ${n("core")}` : ""].filter(Boolean);
+  const rr = x.righe.map(r => _txtRigaProg(r, gk, tipo)).filter(Boolean);
+  const tit = x.bici ? "🚴 Bici" : tipo === "pista" ? "🏃 Pista" : "🏋 Palestra";
+  return `<div class="mg-gio">
+    <div class="mg-tit">${tit} · giorno ${x.giorno}</div>
+    ${risc.length ? `<div class="mg-sub">🔥 Riscaldamento: ${risc.map(_escO).join(" → ")}</div>` : ""}
+    ${agg.length ? `<div class="mg-sub">${agg.join(" · ")}</div>` : ""}
+    ${rr.length ? `<ol class="mg-righe">${rr.map(t => `<li>${_escO(t)}</li>`).join("")}</ol>` : ""}
+  </div>`;
+}
+// righe leggibili di una SEDUTA generata (quella che l'atleta vede: tempi dal PB, pesi dal massimale)
+function _righeSedutaTxt(s) {
+  const T = t => (typeof _riepT === "function") ? _riepT(t) : t;
+  const rec = sec => { sec = Math.round(Number(sec) || 0); if (!sec) return ""; const m = Math.floor(sec / 60), r = sec % 60; return m ? m + "′" + (r ? String(r).padStart(2, "0") : "") : r + "″"; };
+  if (s.tipo === "palestra") return (s.esercizi || []).filter(x => x && x.nome).map(x => `${x.ss ? "🔗" + x.ss + " " : ""}${x.nome} ${x.serie || "?"}×${x.repTxt || x.rep || "?"}${x.peso ? " @" + x.peso + " kg" : x.percentuale ? " @" + x.percentuale + "%" : ""}${x.tut ? " · TUT " + x.tut : ""}${x.recuperoSec ? " · rec " + rec(x.recuperoSec) : ""}`);
+  return (s.elementi || []).map(e => {
+    if (!e) return "";
+    const c = String(e.contenuto || "").trim();
+    if (e.bici) return `🚴 ${c ? c + " · " : ""}${e.min ? e.min + "′ " : ""}${e.tipo || ""}${e.rpe ? " · RPE " + e.rpe : ""}${e.fc ? " · FC " + e.fc : ""}`.trim();
+    if (e.seg) return `🏁 ${c || "Segment run"} ${e.segSec || "?"}s × ${e.intervalli || "?"}`;
+    if (e.fk) return `🔀 ${c || "Fartlek"}`;
+    if (e.salti) return `🦘 ${c || "Salti"} · ${e.ripetute || "?"} salti`;
+    if (Array.isArray(e.misure)) return `🥏 ${e.mezzo || c || "Lanci"}${e.kg ? " " + e.kg + " kg" : ""}${e.lanci ? " × " + e.lanci : ""}${e.recupero ? " · rec " + e.recupero : ""}`;
+    if (Number(e.min) > 0) return `${e.min}′ ${e.mezzo || c || "corsa continua"}${e.ritmoSecKm && typeof _mzMMSS === "function" ? " · " + _mzMMSS(e.ritmoSecKm) + "/km" : ""}`;
+    if (e.scala) return `${c ? c + " " : ""}${e.blocchi || 1}×(${(e.scala || []).join("-")}) m${e.percentuale ? " @" + e.percentuale + "%" : ""}${e.recupero ? " · rec " + e.recupero : ""}`;
+    const rd = (e.ripetute && e.distanza) ? `${e.ripetute}×${e.distanza} m` : (e.distanza ? e.distanza + " m" : "");
+    const rit = e.ritmoSecKm && typeof _mzMMSS === "function" ? " · " + _mzMMSS(e.ritmoSecKm) + "/km" : "";
+    return `${c || e.mezzo || ""} ${rd}${e.percentuale ? " @" + e.percentuale + "%" : ""}${e.target ? " → " + T(e.target) : ""}${rit}${e.recupero ? " · rec " + e.recupero : ""}`.trim();
+  }).filter(Boolean);
+}
+// riscaldamento IN ORDINE con gli esercizi di ogni parte (andature, mobilità…)
+function _dettRiscHTML(lista, mappa) {
+  if (!lista || !lista.length) return "";
+  return `<div class="card"><p class="sez" style="margin-top:0">🔥 Riscaldamento · in ordine</p>
+    ${lista.map((n, i) => { const v = (mappa && Array.isArray(mappa[n])) ? mappa[n] : ((DEMO.schede && DEMO.schede[n]) || []);
+      return `<div class="md-risc"><b>${i + 1}. ${_escO(n)}</b>${v.length ? `<ol>${v.map(e => `<li>${_escO(e)}</li>`).join("")}</ol>` : `<p class="et" style="margin:2px 0 0">(nessun esercizio elencato)</p>`}</div>`; }).join("")}</div>`;
+}
+function _dettLavoriHTML(tit, righe) {
+  return righe.length ? `<div class="card"><p class="sez" style="margin-top:0">${tit}</p><ol class="mg-righe" style="margin:0">${righe.map(t => `<li>${_escO(t)}</li>`).join("")}</ol></div>` : "";
+}
+// FOGLIO: programma MADRE completo di un giorno (riscaldamento esercizio per esercizio, plio, speciali, core, lavori)
+function apriMadreGiorno(gk, data) {
+  const cap = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+  let focusVisto = false;
+  const blocchi = ["pista", "palestra"].map(tipo => _madreGiorniData(gk, tipo, data).map(x => {
+    const fx = (x.focus && !focusVisto) ? x.focus : ""; if (x.focus) focusVisto = true;
+    const g = x.g, tit = x.bici ? "🚴 Bici" : tipo === "pista" ? "🏃 Pista" : "🏋 Palestra";
+    const rr = x.righe.map(r => _txtRigaProg(r, gk, tipo)).filter(Boolean);
+    return `<p class="sez" style="margin-top:14px">${tit} · giorno ${x.giorno}</p>
+      ${fx || x.nota ? `<div class="card" style="padding:10px 12px">${fx ? `<p class="et" style="margin:0">🎯 Focus del mesociclo: <b>${_escO(fx)}</b></p>` : ""}${x.nota ? `<p class="et" style="margin:${fx ? "6px" : "0"} 0 0">📝 ${_escO(x.nota)}</p>` : ""}</div>` : ""}
+      ${_dettRiscHTML(typeof riscLista === "function" ? riscLista(g) : [], typeof riscVociMap === "function" ? riscVociMap(g) : null)}
+      ${typeof bloccoPliometria === "function" ? bloccoPliometria({ plio: g.plio }) : ""}
+      ${typeof bloccoSpeciali === "function" ? bloccoSpeciali({ speciali: g.speciali }) : ""}
+      ${typeof bloccoCore === "function" ? bloccoCore({ core: g.core }) : ""}
+      ${_dettLavoriHTML(tipo === "palestra" ? "🏋 Esercizi" : x.bici ? "🚴 Bici" : "🏃 Lavori in pista", rr)}`;
+  }).join("")).join("");
+  mostraFoglio(`<div class="foglio-top"><h3>Programma madre · ${nomeGruppo(gk)}</h3>
+      <button class="chiudi" onclick="chiudiScheda()" aria-label="Chiudi">✕</button></div>
+    <p class="et" style="margin:0">${cap(typeof dataLunga === "function" ? dataLunga(data) : data)} · come lo trova chi segue il programma madre (i tempi e i pesi escono dal PB e dai massimali di ognuno).</p>
+    ${blocchi || `<div class="card" style="margin-top:12px"><p class="et" style="margin:0">Riposo: nessun allenamento madre in questo giorno.</p></div>`}`);
+}
+// FOGLIO: la giornata di UN atleta (quello che vede lui: madre o personale, con le modifiche)
+function apriGiornoAtleta(aid, data) {
+  const a = (DEMO.atleti || []).find(x => x.id === aid); if (!a) return;
+  const cap = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+  let sd = []; try { sd = seduteDelGiorno(data, false, a) || []; } catch (e) { sd = []; }
+  const blocchi = sd.map(s => {
+    const tit = s.bici ? "🚴 Bici" : s.tipo === "pista" ? "🏃 Pista" : "🏋 Palestra";
+    return `<p class="sez" style="margin-top:14px">${tit}${s.giorno ? " · giorno " + s.giorno : ""}${s.daMod ? " · ✏️ modificato solo per oggi" : ""}${s.chiusa ? ` · <span style="color:var(--verde)">✓ chiuso</span>` : ""}</p>
+      ${s.focus || s.obiettivi ? `<div class="card" style="padding:10px 12px">${s.focus ? `<p class="et" style="margin:0">🎯 <b>${_escO(s.focus)}</b></p>` : ""}${s.obiettivi ? `<p class="et" style="margin:${s.focus ? "6px" : "0"} 0 0">📝 ${_escO(s.obiettivi)}</p>` : ""}</div>` : ""}
+      ${_dettRiscHTML(s.riscaldamento || [], s.riscVoci)}
+      ${typeof bloccoPliometria === "function" ? bloccoPliometria(s) : ""}
+      ${typeof bloccoSpeciali === "function" ? bloccoSpeciali(s) : ""}
+      ${typeof bloccoCore === "function" ? bloccoCore(s) : ""}
+      ${_dettLavoriHTML(s.tipo === "palestra" ? "🏋 Esercizi" : s.bici ? "🚴 Bici" : "🏃 Lavori in pista", _righeSedutaTxt(s))}`;
+  }).join("");
+  mostraFoglio(`<div class="foglio-top"><h3>${_escO(a.nome)}</h3>
+      <button class="chiudi" onclick="chiudiScheda()" aria-label="Chiudi">✕</button></div>
+    <p class="et" style="margin:0">${cap(typeof dataLunga === "function" ? dataLunga(data) : data)} · il suo allenamento, come lo vede l'atleta (tempi dal suo PB, pesi dai suoi massimali).</p>
+    ${blocchi || `<div class="card" style="margin-top:12px"><p class="et" style="margin:0">Riposo: nessun allenamento in questo giorno.</p></div>`}
+    <button class="btn btn-2" style="margin-top:12px" onclick="chiudiScheda();apriAtleta('${aid}')">Apri la scheda dell'atleta ›</button>`);
 }
 
 // ---------- OGGI (allenatore): colpo d'occhio sulla giornata della squadra ----------
@@ -82,7 +197,7 @@ function vistaOggiCoach() {
   const cap = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
   const dataLbl = (typeof dataLunga === "function") ? cap(dataLunga(oggi)) : oggi;
   const g = S.gruppo || "vel";
-  const lista = (typeof atletiDelGruppo === "function") ? atletiDelGruppo(g) : (DEMO.atleti || []);
+  const lista = ((typeof atletiDelGruppo === "function") ? atletiDelGruppo(g) : (DEMO.atleti || [])).slice().sort((x, y) => String(x.nome).localeCompare(String(y.nome)));
   const info = lista.map(a => {
     let prog = [];
     try { prog = (typeof seduteDelGiorno === "function") ? (seduteDelGiorno(oggi, false, a) || []) : []; } catch (e) { prog = []; }
@@ -90,68 +205,70 @@ function vistaOggiCoach() {
     const svNorm = svOggi.filter(s => s.tipo !== "extra");
     const extra = svOggi.filter(s => s.tipo === "extra");
     const dObj = ((DEMO.diariStorico || {})[a.id] || []).find(v => v.data === oggi) || null;
-    return { a, prog, svNorm, extra, diario: !!dObj, dObj };
+    // seduta per seduta (doppie comprese): verde solo se le ha chiuse TUTTE
+    const nChiuse = prog.filter(s => s.chiusa).length;
+    const fattoTutto = prog.length ? nChiuse === prog.length : svNorm.length > 0;
+    return { a, prog, svNorm, extra, diario: !!dObj, dObj, fattoTutto, parz: !fattoTutto && (nChiuse > 0 || svNorm.length > 0) };
   });
-  const allena = info.filter(x => x.prog.length || x.svNorm.length).sort((x, y) => (x.svNorm.length ? 1 : 0) - (y.svNorm.length ? 1 : 0));   // prima chi deve ancora fare
-  const chiusi = allena.filter(x => x.svNorm.length).length;
+  const allena = info.filter(x => x.prog.length || x.svNorm.length);
+  const chiusi = allena.filter(x => x.fattoTutto).length;
   const daFare = allena.length - chiusi;
   const diarioN = info.filter(x => x.diario).length;
-  const esc = s => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
-  const iniz = n => (String(n || "").trim().split(/\s+/).slice(0, 2).map(w => w[0] || "").join("") || "?").toUpperCase();
-  const av = (n, cls) => `<span class="av ${cls || ""}">${iniz(n)}</span>`;
-  const tipoLbl = { pista: "🏃 Pista", palestra: "🏋 Palestra" };
-  const rigaAllena = x => {
-    const tipi = [...new Set(x.prog.map(s => s.tipo))];
-    x.svNorm.forEach(s => { if (!tipi.includes(s.tipo)) tipi.push(s.tipo); });
-    const fattoTutto = tipi.length > 0 && tipi.every(t => x.svNorm.some(s => s.tipo === t));
-    const stato = fattoTutto ? "ok" : (x.svNorm.length ? "parz" : "todo");
-    const badges = tipi.map(t => { const fatto = x.svNorm.some(s => s.tipo === t); return `<span class="ob-badge ${fatto ? "done" : ""}">${tipoLbl[t] || t} ${fatto ? "✓" : "⏳"}</span>`; }).join("");
-    const ex = x.extra.length ? `<span class="ob-badge done">＋${x.extra.length} in più</span>` : "";
-    const dia = x.diario ? "" : `<span class="ob-badge warn">📓 ✗</span>`;
-    return `<div class="card riga-a oggi-row s-${stato}" onclick="apriAtleta('${x.a.id}')">
-      ${av(x.a.nome, "av-" + stato)}
-      <div style="flex:1;min-width:0"><h3 style="margin:0">${esc(x.a.nome)}</h3>
-        <div class="ob-badges">${badges}${ex}${dia}</div></div>
-      <span class="freccia">›</span></div>`;
-  };
-  const senzaDiario = info.filter(x => !x.diario);
+  const esc = _escO;
   const _pr = x => (typeof _notifPront === "function") ? _notifPront(x.dObj) : null;
   const daGestire = info.filter(x => x.dObj && (x.dObj.fastidi || (_pr(x) != null && _pr(x) < 2.5)));
   const extraOggi = info.filter(x => x.extra.length);
+  const iniz = n => (String(n || "").trim().split(/\s+/).slice(0, 2).map(w => w[0] || "").join("") || "?").toUpperCase();
+  const av = (n, cls) => `<span class="av ${cls || ""}">${iniz(n)}</span>`;
+  // NOMI: verde = fatto, giallo = da fare (niente più lista lunga da scorrere)
+  const chip = (x, ok, coda, click) => `<button class="nm-chip ${ok ? "ok" : "no"}" onclick="${click || `apriAtleta('${x.a.id}')`}">${ok ? "✓ " : ""}${esc(x.a.nome)}${coda || ""}</button>`;
+  const legenda = (ok, no) => `<p class="et nm-leg"><span class="nm-dot ok"></span>${ok} · <span class="nm-dot no"></span>${no}</p>`;
+  const riposo = info.length - allena.length;
+  const allenaHtml = `<p class="sez">🏃 Allenamento · ${chiusi}/${allena.length} completati</p>
+    <div class="card">${allena.length
+      ? `<div class="nm-chips">${allena.map(x => chip(x, x.fattoTutto, x.parz ? " · ½" : "")).join("")}</div>
+        ${legenda("completato", "da fare o non chiuso" + (allena.some(x => x.parz) ? " · ½ = fatta solo una parte" : ""))}
+        ${riposo > 0 ? `<p class="et" style="margin:4px 0 0;color:var(--txt3)">Oggi a riposo: ${riposo}</p>` : ""}`
+      : `<p class="et" style="margin:0">Nessun allenamento programmato oggi per questo gruppo.</p>`}</div>`;
+  const diarioHtml = `<p class="sez">📓 Diario · ${diarioN}/${lista.length} compilati</p>
+    <div class="card">${lista.length ? `<div class="nm-chips">${info.map(x => chip(x, x.diario, x.dObj && x.dObj.fastidi ? " 🩹" : "")).join("")}</div>${legenda("compilato", "non ancora")}` : `<p class="et" style="margin:0">Nessun atleta in questo gruppo.</p>`}</div>`;
+  const extraHtml = extraOggi.length
+    ? `<p class="sez">➕ Allenamenti in più · ${extraOggi.length}</p><div class="card"><div class="nm-chips">${extraOggi.map(x => chip(x, true, " · " + x.extra.map(sv => { const inf = (typeof _extraInfo === "function") ? _extraInfo(sv) : { icona: "➕" }; return inf.icona; }).join(""), `vediExtra('${x.a.id}','${oggi}',null)`)).join("")}</div>
+      <p class="et" style="margin:6px 0 0;color:var(--txt3)">Tocca un nome per vedere cosa ha fatto (con la frequenza cardiaca se ha caricato il file).</p></div>`
+    : "";
 
-  // --- PROGRAMMA MADRE di OGGI (solo la giornata) + chi ha un programma DIVERSO dal madre oggi ---
+  // --- PROGRAMMA MADRE di OGGI + PERSONALIZZATI (chi oggi ha un programma diverso dal madre) ---
   const online = (g === "online");   // scheda Online: nessun programma madre di gruppo (tutti personali)
-  const madreP = online ? null : _madreRigheOggi(g, "pista", oggi);
-  const madreG = online ? null : _madreRigheOggi(g, "palestra", oggi);
+  const mGiorni = online ? [] : ["pista", "palestra"].map(tipo => _madreGiorniData(g, tipo, oggi).map(x => ({ tipo, x }))).reduce((t, a) => t.concat(a), []);
   const _rowsTxt = (righe, tipo) => (righe || []).map(r => _txtRigaProg(r, g, tipo)).filter(Boolean);
-  const diffAtl = [];
-  if (!online) lista.forEach(a => {
+  const madreRighe = tipo => mGiorni.filter(m => m.tipo === tipo).reduce((t, m) => t.concat(m.x.righe), []);
+  const persAtl = [];
+  lista.forEach(a => {
     const diffs = [];
-    [["pista", madreP], ["palestra", madreG]].forEach(([tipo, madre]) => {
+    ["pista", "palestra"].forEach(tipo => {
       if (tipo === "pista" && typeof atletaSoloPalestra === "function" && atletaSoloPalestra(a)) return;   // solo palestra: la pista non lo riguarda
-      const atlR = (typeof righeGiornoAtleta === "function") ? righeGiornoAtleta(a, oggi, tipo) : [];
-      const aTxt = _rowsTxt(atlR, tipo), mTxt = _rowsTxt(madre && madre.righe, tipo);
-      if (JSON.stringify(aTxt) === JSON.stringify(mTxt)) return;   // identico al madre → non è "diverso"
-      const txt = aTxt.length ? aTxt.join(" · ") : (mTxt.length ? "riposo (non fa l'allenamento madre oggi)" : "");
-      diffs.push({ tipo, txt });
+      const aTxt = _rowsTxt(_righeAtletaData(a, oggi, tipo), tipo), mTxt = online ? [] : _rowsTxt(madreRighe(tipo), tipo);
+      if (!online && JSON.stringify(aTxt) === JSON.stringify(mTxt)) return;   // identico al madre → non è personalizzato
+      if (online && !aTxt.length) return;
+      diffs.push({ tipo, righe: aTxt, riposo: !aTxt.length && mTxt.length > 0 });
     });
-    if (diffs.length) diffAtl.push({ a, diffs });
+    if (diffs.length) persAtl.push({ a, diffs });
   });
-  const madreVuoto = (!madreP || !madreP.righe.length) && (!madreG || !madreG.righe.length);
-  const madreHtml = online
-    ? `<div class="card" style="border-color:rgba(123,192,67,.35)"><p class="et" style="margin:0">💻 <b>Atleti online</b> — ognuno ha il suo programma personale, non c'è un programma madre di gruppo. Qui sotto trovi chi si allena oggi e lo stato del diario.</p></div>`
-    : `<p class="sez">Programma madre di oggi · ${(typeof nomeGruppo === "function") ? nomeGruppo(g) : ""}</p>
-    <div class="card" style="border-color:rgba(77,154,255,.35)">
-      ${madreP ? `<p style="font-weight:600;margin:0 0 4px">🏃 Pista${madreP.giorno ? " · g" + madreP.giorno : ""}</p><p class="et" style="margin:0 0 ${madreG ? "10px" : "0"}">${_rowsTxt(madreP.righe, "pista").join(" · ") || "—"}</p>` : ""}
-      ${madreG ? `<p style="font-weight:600;margin:0 0 4px">🏋 Palestra${madreG.giorno ? " · g" + madreG.giorno : ""}</p><p class="et" style="margin:0">${_rowsTxt(madreG.righe, "palestra").join(" · ") || "—"}</p>` : ""}
-      ${madreVuoto ? `<p class="et" style="margin:0">Riposo — nessun allenamento madre oggi per questo gruppo.</p>` : ""}
-    </div>
-    <p class="sez">Diversi dal madre oggi · ${diffAtl.length}</p>
-    ${diffAtl.length ? diffAtl.map(d => `<div class="card riga-a" onclick="apriAtleta('${d.a.id}')">
-        <div style="flex:1;min-width:0"><h3>${d.a.nome}</h3>
-          <p class="et" style="margin-top:2px">${d.diffs.map(x => `${x.tipo === "pista" ? "🏃" : "🏋"} ${x.txt || "—"}`).join("<br>")}</p></div>
-        <span class="freccia">›</span></div>`).join("")
-      : `<div class="card"><p class="et">Tutti seguono il programma madre oggi. ✓</p></div>`}`;
+  const segueMadre = online ? 0 : lista.length - persAtl.length;
+  const madreHtml = online ? "" : `<p class="sez">📋 Programma madre di oggi · ${nomeGruppo(g)}</p>
+    ${mGiorni.length
+      ? `<div class="card mg-card" onclick="apriMadreGiorno('${g}','${oggi}')">
+          ${mGiorni.map(m => _madreGiornoBox(m.x, g, m.tipo)).join("")}
+          <p class="mg-tocca">👆 Tocca per vedere tutto: riscaldamento esercizio per esercizio, pliometria, esercizi speciali e lavori</p></div>
+        ${segueMadre > 0 ? `<p class="et" style="margin:-4px 2px 10px;color:var(--txt3)">${segueMadre === 1 ? "Lo segue 1 atleta" : "Lo seguono " + segueMadre + " atleti"}.</p>` : ""}`
+      : `<div class="card"><p class="et" style="margin:0">Riposo — nessun allenamento madre oggi per questo gruppo.</p></div>`}`;
+  const persHtml = `<p class="sez">✏️ ${online ? "Programmi di oggi (personali)" : "Allenamenti personalizzati oggi"} · ${persAtl.length}</p>
+    ${persAtl.length ? persAtl.map(d => `<div class="card mg-card" onclick="apriGiornoAtleta('${d.a.id}','${oggi}')">
+        <div class="mg-tit" style="font-size:15px">${esc(d.a.nome)}</div>
+        ${d.diffs.map(x => `<div class="mg-gio" style="margin-top:6px"><div class="mg-sub" style="font-weight:600;color:var(--txt)">${x.tipo === "pista" ? "🏃 Pista" : "🏋 Palestra"}</div>
+          ${x.righe.length ? `<ol class="mg-righe">${x.righe.map(t => `<li>${esc(t)}</li>`).join("")}</ol>` : `<p class="et" style="margin:2px 0 0">${x.riposo ? "riposo (oggi non fa l'allenamento madre)" : "—"}</p>`}</div>`).join("")}
+        <p class="mg-tocca">👆 Tocca per la sua giornata completa</p></div>`).join("")
+      : `<div class="card"><p class="et" style="margin:0">${online ? "Nessun atleta online si allena oggi." : "Tutti seguono il programma madre oggi. ✓"}</p></div>`}`;
 
   // riga "da gestire" (priorità): fastidio / prontezza bassa — in evidenza
   const rigaGest = x => {
@@ -164,7 +281,7 @@ function vistaOggiCoach() {
   const pctFatti = allena.length ? Math.round(chiusi / allena.length * 100) : 0;
   const hero = `<div class="card oggi-hero">
     <div class="oggi-head">
-      <div><div class="oggi-data">${dataLbl}</div><div class="et" style="margin-top:2px">${(typeof nomeGruppo === "function") ? nomeGruppo(g) : ""} · ${lista.length} atlet${lista.length === 1 ? "a" : "i"}</div></div>
+      <div><div class="oggi-data">${dataLbl}</div><div class="et" style="margin-top:2px">${nomeGruppo(g)} · ${lista.length} atlet${lista.length === 1 ? "a" : "i"}</div></div>
       <span class="oggi-perc">${allena.length ? pctFatti + "%" : "—"}</span>
     </div>
     <div class="oggi-prog"><div class="oggi-prog-lab"><span>Allenamenti di oggi</span><b>${chiusi}/${allena.length} fatti</b></div>
@@ -174,17 +291,10 @@ function vistaOggiCoach() {
       <div><b>${diarioN}/${lista.length}</b><span>diario</span></div>
       <div><b style="color:${daGestire.length ? "var(--rosso)" : "var(--verde)"}">${daGestire.length}</b><span>da gestire</span></div>
     </div></div>`;
-  const diarioHtml = senzaDiario.length
-    ? `<p class="sez">Diario · ${diarioN}/${lista.length}</p><div class="card"><p class="et" style="margin:0 0 7px">Non ha ancora compilato oggi:</p><div class="ob-badges">${senzaDiario.map(x => `<span class="ob-badge warn" style="cursor:pointer" onclick="apriAtleta('${x.a.id}')">${esc(x.a.nome)}</span>`).join("")}</div></div>`
-    : `<div class="card ok-card"><p class="et" style="margin:0;color:var(--verde)">📓 ✓ Tutti hanno compilato il diario oggi.</p></div>`;
-  const extraHtml = extraOggi.length
-    ? `<p class="sez">Allenamenti in più · ${extraOggi.length}</p>${extraOggi.map(x => `<div class="card riga-a oggi-row" onclick="apriAtleta('${x.a.id}')">${av(x.a.nome)}<div style="flex:1;min-width:0"><h3 style="margin:0">${esc(x.a.nome)}</h3><p class="et" style="margin-top:2px;color:var(--verde)">${x.extra.map(sv => { const inf = (typeof _extraInfo === "function") ? _extraInfo(sv) : { icona: "➕", titolo: "In più" }; return inf.icona + " " + inf.titolo; }).join(" · ")}</p></div><span class="freccia">›</span></div>`).join("")}`
-    : "";
-
   const nRiep = (typeof _riepNChiuse === "function") ? _riepNChiuse(g) : 0;
   const ieriRiep = (typeof giornoRiepilogo === "function") && giornoRiepilogo() !== oggi;
-  const btnRiep = `<button class="btn btn-2" style="margin-bottom:11px;display:flex;align-items:center;gap:12px;text-align:left;border-color:var(--blu)" onclick="apriRiepOggi('${g}')">
-      <span style="font-size:24px">📋</span><span style="flex:1"><b style="font-size:15px">Riepilogo ${ieriRiep ? "di ieri" : "di oggi"}</b><br><span class="et" style="margin:0">tempi, esercizi e RPE di chi ha chiuso · ${nRiep} sedut${nRiep === 1 ? "a" : "e"}</span></span><span class="freccia">›</span></button>`;
+  const btnRiep = `<button class="btn btn-2" style="margin-bottom:11px;display:flex;align-items:center;gap:12px;text-align:left;border-color:var(--blu)" onclick="S._riepGiorno=null;apriRiepOggi('${g}')">
+      <span style="font-size:24px">📋</span><span style="flex:1"><b style="font-size:15px">Riepilogo ${ieriRiep ? "di ieri" : "di oggi"}</b><br><span class="et" style="margin:0">tempi, esercizi e RPE di chi ha chiuso · ${nRiep} sedut${nRiep === 1 ? "a" : "e"} · anche dei giorni passati</span></span><span class="freccia">›</span></button>`;
   return `${(typeof chipsGruppi === "function") ? chipsGruppi() : ""}
   ${hero}
   ${btnRiep}
@@ -192,11 +302,11 @@ function vistaOggiCoach() {
   ${daGestire.length
       ? `<p class="sez" style="color:var(--rosso)">⚠️ Da gestire oggi · ${daGestire.length}</p>${daGestire.map(rigaGest).join("")}`
       : `<div class="card ok-card"><p class="et" style="margin:0;color:var(--verde)">✓ Nessuna criticità oggi: nessun fastidio o prontezza bassa.</p></div>`}
-  <p class="sez">Allenamenti di oggi · ${chiusi}/${allena.length}</p>
-  ${allena.length ? allena.map(rigaAllena).join("") : `<div class="card"><p class="et" style="margin:0">Nessun allenamento programmato oggi per questo gruppo.</p></div>`}
   ${diarioHtml}
+  ${allenaHtml}
   ${extraHtml}
-  ${madreHtml}`;
+  ${madreHtml}
+  ${persHtml}`;
 }
 
 // ---------- RIEPILOGO DI OGGI (coach): tempi / esercizi + RPE di ogni atleta, a colpo d'occhio ----------
@@ -285,8 +395,14 @@ function _riepCard(a, sv, diario) {
     ${nota ? `<div style="margin-top:6px;padding:6px 9px;border-radius:8px;background:var(--blu-bg);font-size:13px">💬 ${_riepEsc(nota)}</div>` : ""}
   </div>`;
 }
+function riepGiorno(delta) {
+  const d = new Date((S._riepGiorno || giornoRiepilogo()) + "T12:00:00"); d.setDate(d.getDate() + delta);
+  const iso = isoDiData(d), max = giornoRiepilogo();
+  S._riepGiorno = iso >= max ? null : iso; apriRiepOggi();
+}
+function riepData(v) { S._riepGiorno = (v && v < giornoRiepilogo()) ? v : null; apriRiepOggi(); }
 function apriRiepOggi(gk) {
-  const giorno = giornoRiepilogo(), oggi = oggiISO();
+  const giorno = S._riepGiorno || giornoRiepilogo(), oggi = oggiISO(), corrente = !S._riepGiorno;
   const gruppi = GRUPPI.map(x => [x[0], x[0] === "vel" ? "Velocità" : x[0] === "lanci" ? "Lanci" : "Mezzofondo"]);
   if ((DEMO.atleti || []).some(a => atletaEOnline(a))) gruppi.push(["online", "💻 Online"]);
   gk = gk || S._riepGr || S.gruppo || "vel";
@@ -321,19 +437,27 @@ function apriRiepOggi(gk) {
   }).join("");
   const extra = dati.filter(x => x.extra.length);
   const extraHtml = extra.length ? `<p class="sez" style="margin-top:14px">➕ Allenamenti in più · ${extra.length}</p>
-    <div class="card" style="padding:10px 12px">${extra.map(x => x.extra.map(s => { const inf = (typeof _extraInfo === "function") ? _extraInfo(s) : { icona: "➕", titolo: "In più", riga: "" };
-      return `<div style="padding:4px 0;border-top:1px solid var(--line);font-size:13.5px"><b style="cursor:pointer" onclick="chiudiScheda();apriAtleta('${x.a.id}')">${_riepEsc(x.a.nome)}</b> · ${inf.icona} ${inf.titolo}${inf.riga ? ` <span class="et" style="margin:0">${inf.riga}</span>` : ""}${s.rpe != null ? ` · <span style="color:${_riepColRpe(s.rpe)}">RPE ${_riepEsc(s.rpe)}</span>` : ""}</div>`; }).join("")).join("")}</div>` : "";
+    <div class="card" style="padding:10px 12px">${extra.map(x => x.extra.map((s, k) => { const inf = (typeof _extraInfo === "function") ? _extraInfo(s) : { icona: "➕", titolo: "In più", riga: "" };
+      return `<div style="padding:4px 0;border-top:1px solid var(--line);font-size:13.5px;cursor:pointer" onclick="vediExtra('${x.a.id}','${giorno}',${k})"><b>${_riepEsc(x.a.nome)}</b> · ${inf.icona} ${inf.titolo}${inf.riga ? ` <span class="et" style="margin:0">${inf.riga}</span>` : ""}${s.rpe != null ? ` · <span style="color:${_riepColRpe(s.rpe)}">RPE ${_riepEsc(s.rpe)}</span>` : ""}${s.dati && s.dati.orologio ? " · ⌚ FC" : ""} <span class="freccia">›</span></div>`; }).join("")).join("")}</div>` : "";
   const cap = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
   const etich = (typeof dataLunga === "function") ? cap(dataLunga(giorno)) : giorno;
+  const ieriD = new Date(oggi + "T12:00:00"); ieriD.setDate(ieriD.getDate() - 1);
   const ieri = giorno !== oggi;
+  const titG = giorno === oggi ? "di oggi" : giorno === isoDiData(ieriD) ? "di ieri" : "del " + giorno.slice(8, 10) + "/" + giorno.slice(5, 7);
   const f = document.querySelector("#velo .foglio"), top = f ? f.scrollTop : 0, stesso = S._riepAperto === gk;
+  const nav = `<div style="display:flex;gap:6px;align-items:center;margin:0 0 8px;flex-wrap:wrap">
+      <button class="btn btn-2" style="width:auto;padding:6px 12px" onclick="riepGiorno(-1)" aria-label="Giorno prima">‹</button>
+      <input type="date" value="${giorno}" max="${giornoRiepilogo()}" onchange="riepData(this.value)" style="width:auto;flex:1;min-width:140px;margin:0">
+      <button class="btn btn-2" style="width:auto;padding:6px 12px" onclick="riepGiorno(1)" ${corrente ? "disabled" : ""} aria-label="Giorno dopo">›</button>
+      ${corrente ? "" : `<button class="btn btn-2" style="width:auto;padding:6px 12px;font-size:12.5px" onclick="riepData('')">Torna a oggi</button>`}</div>`;
   mostraFoglio(`
-    <div class="foglio-top"><h3>📋 Riepilogo ${ieri ? "di ieri" : "di oggi"}</h3>
+    <div class="foglio-top"><h3>📋 Riepilogo ${titG}</h3>
       <button class="chiudi" onclick="chiudiRiepOggi()" aria-label="Chiudi">✕</button></div>
-    <p class="et" style="margin:0 0 8px">${etich} · ${ieri ? `fino alle ${RIEP_ORA_CAMBIO}:00 vedi ancora la giornata di ieri` : `si azzera domani alle ${RIEP_ORA_CAMBIO}:00`}</p>
+    <p class="et" style="margin:0 0 8px">${etich}${corrente ? ` · ${ieri ? `fino alle ${RIEP_ORA_CAMBIO}:00 vedi ancora la giornata di ieri` : `si azzera domani alle ${RIEP_ORA_CAMBIO}:00`}` : " · giorno passato"}</p>
+    ${nav}
     <div class="segm segm-wrap" style="margin-bottom:6px">${gruppi.map(([k, l]) => `<button class="${k === gk ? "on" : ""}" onclick="apriRiepOggi('${k}')" style="min-width:90px">${l}</button>`).join("")}</div>
     <button class="btn btn-2" style="width:auto;padding:6px 12px;font-size:12.5px" onclick="aggiornaRiepOggi()">${S._aggiornando ? "⏳ Aggiorno…" : "🔄 Aggiorna (tempi appena chiusi)"}</button>
-    ${sez || `<div class="card" style="margin-top:12px"><p class="et" style="margin:0">Nessun allenamento ${ieri ? "ieri" : "oggi"} per questo gruppo (né chiuso né in programma).</p></div>`}
+    ${sez || `<div class="card" style="margin-top:12px"><p class="et" style="margin:0">Nessun allenamento ${titG} per questo gruppo (né chiuso né in programma).</p></div>`}
     ${extraHtml}`);
   S._riepAperto = gk;
   const f2 = document.querySelector("#velo .foglio"); if (f2 && stesso) f2.scrollTop = top;
@@ -342,7 +466,7 @@ async function aggiornaRiepOggi() {
   if (typeof aggiornaDati === "function") { const p = aggiornaDati(); apriRiepOggi(); await p; }
   if (document.getElementById("velo") && document.getElementById("velo").classList.contains("on")) apriRiepOggi();
 }
-function chiudiRiepOggi() { S._riepAperto = null; chiudiScheda(); }
+function chiudiRiepOggi() { S._riepAperto = null; S._riepGiorno = null; chiudiScheda(); }
 // numero di sedute chiuse nella giornata del riepilogo (per il bottone in «Oggi»)
 function _riepNChiuse(gk) {
   const giorno = giornoRiepilogo();

@@ -427,6 +427,7 @@ async function caricaDati() {
       }
       (DEMO.seduteSvolte[sv.atleta_id] = DEMO.seduteSvolte[sv.atleta_id] || []).push(sv);
       const d = sv.dati || {};
+      if (sv.tipo === "extra") _pistaLogDaExtra(sv);   // ripetute degli allenamenti in più → Andamento pista (segnate «in più»)
       if (sv.tipo === "pista") {
         (d.elementi || []).forEach(e => {
           if (Array.isArray(e.misure)) {   // elemento LANCI: ricostruisco lanciLog (niente doppioni alla ri-chiusura)
@@ -998,6 +999,19 @@ async function salvaCronoDaConfermareDB(aid, data, giorno, dati) {
   const payload = { atleta_id: aid, chiave: "crono-" + data + (giorno != null ? "-g" + giorno : ""), tipo: "pista", data: data, durata_min: null, rpe: null, fastidi: false, giorno: giorno != null ? giorno : null, chiusa: false, dati: dati };
   try { await sb.from("seduta_svolta").upsert(payload, { onConflict: "atleta_id,chiave" }); } catch (e) { /* offline: resta in memoria */ }
 }
+// ripetute di un allenamento IN PIÙ (corsa / pista) → DEMO.pistaLog con extra:true (la corsa continua no: non è una ripetuta)
+function _pistaLogDaExtra(sv) {
+  const d = (sv && sv.dati) || {};
+  if (d.ambito === "palestra" || !Array.isArray(d.elementi)) return;
+  DEMO.pistaLog = DEMO.pistaLog || [];
+  d.elementi.forEach(e => {
+    if (!e || !(Number(e.distanza) > 0) || /continu/i.test(e.contenuto || "")) return;
+    const fatti = (e.tempi || []).map(Number).filter(v => v > 0);
+    if (!fatti.length) return;
+    const somma = fatti.reduce((a, b) => a + b, 0), tmed = somma / fatti.length, tbest = Math.min.apply(null, fatti), dist = Number(e.distanza);
+    DEMO.pistaLog.push({ data: sv.data, atletaId: sv.atleta_id, distanza: dist, tempo: Math.round(tmed * 100) / 100, best: Math.round(tbest * 100) / 100, somma: Math.round(somma * 100) / 100, tempi: fatti.map(t => Math.round(t * 100) / 100), volume: (Number(e.ripetute) || fatti.length) * dist, velocita: tmed ? Math.round(dist / tmed * 100) / 100 : null, extra: true });
+  });
+}
 // ALLENAMENTO EXTRA (corsa in più, solo mezzofondo): salvato come seduta_svolta tipo "extra" con km/passo/rpe.
 // Riusa la coda offline. In memoria subito (compare e conta i km all'istante).
 async function salvaExtraDB(atletaId, ex) {
@@ -1012,6 +1026,7 @@ async function salvaExtraDB(atletaId, ex) {
   };
   DEMO.seduteSvolte = DEMO.seduteSvolte || {};
   (DEMO.seduteSvolte[atletaId] = DEMO.seduteSvolte[atletaId] || []).push({ atleta_id: atletaId, data: data, tipo: "extra", giorno: null, durata_min: payload.durata_min, rpe: payload.rpe, fastidi: false, dati: payload.dati });
+  _pistaLogDaExtra({ atleta_id: atletaId, data: data, dati: payload.dati });   // subito nell'Andamento pista
   if (!haDB()) { _codaAggiungi(payload); return; }
   try { const { error } = await sb.from("seduta_svolta").upsert(payload, { onConflict: "atleta_id,chiave" }); if (error) _codaAggiungi(payload); else _codaFlush(); }
   catch (e) { _codaAggiungi(payload); }

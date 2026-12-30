@@ -135,7 +135,7 @@ const MENU_COACH = [
     ["stima1rm", "Stima 1RM"], ["vel-target", "Velocità target"], ["ritmi-mezzo", "Ritmi mezzofondo"], ["test-lattato", "Test lattato"], ["critical-speed", "Velocità critica"], ["riepilogo-test", "Riepilogo test"], ["profilo-attrezzo", "Profilo attrezzo (lanci)"], ["traino", "Traino"],
     ["vbt", "Monitoraggio VBT"], ["guida-test", "Guida test mezzofondo"]] },
   { g: "Monitoraggio", ic: "◍", subs: [
-    ["screening", "Screening"], ["andamento-pista", "Andamento pista"], ["andamento-palestra", "Andamento palestra"], ["carico", "Carico e forma"], ["infortuni", "Infortuni"], ["prevenzione", "Prevenzione"], ["presenze", "Presenze"], ["diario-c", "Diario"]] },
+    ["screening", "Screening"], ["andamento-pista", "Andamento pista"], ["andamento-palestra", "Andamento palestra"], ["carico", "Carico e forma"], ["infortuni", "Infortuni"], ["prevenzione", "Prevenzione"], ["presenze", "Presenze"], ["diario-c", "Diario"], ["extra-c", "Allenamenti in più"]] },
   { g: "Librerie", ic: "▤", subs: [["lib-sala", "Sala"], ["lib-mobilita", "Mobilità"], ["lib-video", "Video"], ["lib-plio", "Pliometria"], ["esercizi-speciali", "Esercizi speciali"]] },
   { k: "gare", ic: "★", l: "Gare" },
   { k: "wrapped", ic: "🎉", l: "Metis Wrapped" },
@@ -199,6 +199,7 @@ async function aggiornaDati() {
   S._aggiornando = false; disegna();
 }
 async function esci() {
+  S._avvisiFatti = false;
   // 1) scrive le modifiche in sospeso (prima andavano perse se si usciva entro 1,5 s dall'ultima modifica)
   if (typeof flushDatiDB === "function") { try { await flushDatiDB(); } catch (e) { } }
   if (typeof disconnetti === "function") { try { await disconnetti(); } catch (e) { } }
@@ -737,6 +738,12 @@ const GUIDA = [
   ["Cos'è Metis Performance", "La filosofia e lo scopo dell'app", METIS_LONG],
   ["Come funziona l'app", "Panoramica in 30 secondi",
     "Metis Performance replica il tuo Excel di programmazione velocità in un'app. Come allenatore hai: <b>Squadra</b> (colpo d'occhio), <b>Atleti</b> (scheda con PB, massimali, test), <b>Programma</b> (pista, palestra, piano annuale), <b>Analisi/Test</b> (calcolatori e batteria di test), <b>Monitoraggio</b> (screening, carico, infortuni, prevenzione), <b>Gare</b> e <b>Librerie</b> di esercizi con video.<br><br>I dati anagrafici, PB, massimali, test e infortuni stanno nel <b>database</b> (condiviso tra gli allenatori). I programmi e i calcoli restano per ora salvati sul dispositivo."],
+  ["Oggi (allenatore)", "La giornata della squadra in una pagina",
+    "In alto la percentuale di allenamenti fatti e chi è <b>da gestire</b> (fastidio o prontezza bassa). Poi i riquadri <b>Diario</b> e <b>Allenamento</b> con i nomi: <b>verde</b> = fatto, <b>giallo</b> = da fare (½ = ha fatto solo una parte). Sotto gli <b>allenamenti in più</b> di oggi, il <b>programma madre</b> del giorno (tutte le sedute, anche doppie) e gli <b>allenamenti personalizzati</b> di chi oggi fa qualcosa di diverso. Tocca il madre per il dettaglio completo: riscaldamento in ordine con ogni esercizio, pliometria, esercizi speciali, core e lavori. Il <b>Riepilogo</b> raccoglie tempi e RPE di chi ha chiuso, anche dei giorni passati (‹ ›)."],
+  ["Allenamenti in più", "Quello che l'atleta fa oltre al programma",
+    "L'atleta lo segna da <b>Oggi → «➕ Ho fatto un allenamento in più»</b>: corsa, pista, palestra, bici, nuoto. Può scriverlo a mano o caricare il <b>file dell'orologio</b> (.fit/.tcx): a modulo vuoto l'app lo compila da sola (km, passo, ripetute e tempi) e l'atleta conferma. Gli allenamenti in più contano nel <b>carico</b> (RPE × minuti) ma non nelle presenze; le ripetute entrano nell'<b>Andamento pista</b> segnate ➕. L'allenatore li vede nel <b>Calendario squadra</b> (bordo verde ＋) e in <b>Monitoraggio → Allenamenti in più</b>."],
+  ["Frequenza cardiaca (orologio)", "Ripetute, picco, recupero",
+    "Dal file dell'orologio l'app trova le <b>ripetute</b> (dai giri o dal GPS) e per ognuna calcola la FC <b>media</b> e di <b>picco</b> e il <b>recupero</b>: quanti battiti scendono dopo 1′ e alla ripartenza. A parità di passo, se la FC scende l'atleta è più in forma. L'allenatore vede tutti i numeri; l'atleta una versione più semplice. In <b>Andamento pista</b> c'è lo storico della FC seduta per seduta."],
   ["Squadra", "Il colpo d'occhio giornaliero",
     "La schermata iniziale dell'allenatore: per ogni atleta vedi lo stato (verde/giallo/rosso) da ACWR, forma, prontezza e aderenza, gli alert (asimmetrie, diario non compilato, sedute saltate) e la settimana di allenamento. Serve a capire in un attimo chi seguire."],
   ["Atleti e scheda", "Anagrafica, PB, massimali, test",
@@ -821,27 +828,37 @@ Le decisioni restano tue. <b>Metis ti aiuta a renderle migliori.</b>`;
 // ogni passo: [icona, titolo, testo, come(array how-to), demo(chiave mockup)]
 const TOUR = [
   ["", "Metis Performance", METIS_INTRO, [], ""],
-  ["◧", "Oggi — le tue sedute", "Nella pagina <b>Oggi</b> trovi l'allenamento del giorno preparato dall'allenatore (pista, palestra o <b>bici</b>), col <b>focus del giorno</b> scritto da lui. Aprilo, segna i tempi o le serie e <b>chiudi con durata e RPE</b>: i tuoi dati tornano all'allenatore. A volte i <b>tempi sono già scritti</b> (l'allenatore li ha presi col cronometro): tu li <b>controlli</b> e metti solo l'RPE per confermare.", ["Apri la card di oggi e leggi il focus", "Segna i tempi/serie (o controlla quelli del coach)", "Chiudi con durata e RPE"], "oggi"],
-  ["✎", "Diario — ogni giorno", "Ogni mattina compila il <b>Diario</b> (sonno, stress, dolori, energia): bastano 30 secondi e aiuta l'allenatore a dosare il carico. Sii onesto, non lo vedi tu il punteggio.", ["Dai un voto 1-5 a ogni voce", "Sonno, stress, dolori, energia", "30 secondi ogni mattina"], "diario"],
+  ["◧", "Oggi — le tue sedute", "Nella pagina <b>Oggi</b> trovi l'allenamento del giorno preparato dall'allenatore (pista, palestra o <b>bici</b>), col <b>focus del giorno</b>. Dentro trovi il <b>riscaldamento in ordine</b> (con le andature), la <b>pliometria</b>, gli <b>esercizi speciali</b> e il lavoro con i <b>tempi da fare</b> calcolati dal tuo PB. Segna i tempi o le serie e <b>chiudi con durata e RPE</b>. Se l'allenatore ti ha preso i tempi col cronometro li trovi <b>già scritti</b>: tu li controlli e metti solo l'RPE.", ["Apri la card di oggi e leggi il focus", "Segna i tempi/serie (o controlla quelli del coach)", "Chiudi con durata e RPE"], "oggi"],
+  ["✎", "Diario — ogni giorno", "Ogni mattina compila il <b>Diario</b> (sonno, stress, dolori, energia): bastano 30 secondi e aiuta l'allenatore a dosare il carico. Se hai un <b>fastidio</b> segnalalo: all'allenatore arriva subito l'avviso. Sii onesto, il punteggio non lo vedi tu.", ["Dai un voto 1-5 a ogni voce", "Segnala i fastidi (l'allenatore lo sa subito)", "30 secondi ogni mattina"], "diario"],
+  ["➕", "Allenamenti in più", "Hai fatto qualcosa <b>oltre al programma</b> (una corsa, pista, palestra, bici, nuoto)? Da <b>Oggi</b> tocca «➕ Ho fatto un allenamento in più». Scrivi cosa hai fatto, oppure <b>carica il file dell'orologio</b>: se il modulo è vuoto <b>si compila da solo</b> (km, passo, ripetute e tempi) e tu confermi con «✓ Sì, è questo». Se hai già scritto tutto, il file aggiunge solo i tempi e la frequenza.", ["Oggi → «➕ Ho fatto un allenamento in più»", "Scrivi tu o carica il file dell'orologio (.fit / .tcx)", "Controlla e conferma: «✓ Sì, è questo · salva»"], "extra"],
+  ["❤️", "Frequenza cardiaca dall'orologio", "Dentro una seduta di pista (o in un allenamento in più) puoi caricare il <b>file dell'orologio</b>. L'app trova da sola le <b>ripetute</b> e ti mostra il grafico: per ogni ripetuta la FC e <b>quanto scendono i battiti</b> dopo 1′ di recupero e alla ripartenza. Più scendono, meglio recuperi.", ["Seduta di pista → «⌚ Carica il file dell'orologio»", "Le ripetute si trovano da sole", "Tocca una ripetuta: FC e recupero"], "orologio"],
+  ["✓", "Allenamenti svolti e il mio andamento", "In <b>Allenamenti svolti</b> rivedi tutto quello che hai fatto (anche gli allenamenti in più: toccali per il grafico). In <b>Il mio andamento</b> vedi come migliorano i tuoi tempi distanza per distanza e i carichi in palestra. Le ripetute fatte negli allenamenti in più sono segnate con ➕.", ["«Allenamenti svolti»: tutto lo storico", "«Il mio andamento»: tempi e carichi nel tempo", "➕ = ripetute di un allenamento in più"], "andamento"],
   ["◉", "I miei dati e i personali", "In <b>I miei dati</b> ci sono la tua anagrafica e i tuoi <b>PB (personali)</b>. Tienili aggiornati: dai tuoi PB l'app calcola i <b>tempi da fare</b> in allenamento, su misura per te.", ["Controlla anagrafica e PB", "Aggiungi i tuoi personali", "Dai PB escono i tempi da fare"], "profilo"],
-  ["★", "Gare — i tuoi risultati", "In <b>Gare</b> vedi le prossime gare e registri i tuoi risultati con «＋ Registra risultato»: il tempo aggiorna in automatico il tuo <b>PB in gara</b>.", ["Guarda le prossime gare", "«＋ Registra risultato» dopo la gara", "Il tempo aggiorna il PB in gara"], "gare"],
+  ["★", "Gare — i tuoi risultati", "In <b>Gare</b> vedi le prossime gare e registri i tuoi risultati con «＋ Registra risultato»: il tempo aggiorna in automatico il tuo <b>PB in gara</b> (distinto da quello fatto in allenamento).", ["Guarda le prossime gare", "«＋ Registra risultato» dopo la gara", "Il tempo aggiorna il PB in gara"], "gare"],
+  ["▦", "Calendario e Presenze", "Nel <b>Calendario</b> vedi il programma della settimana giorno per giorno (e puoi aprire anche i giorni passati); in <b>Presenze</b> quanti allenamenti hai fatto sul totale programmato.", ["Vedi il programma della settimana", "Controlla le presenze del mese"], "calendario"],
   ["▤", "Librerie con i video", "In <b>Librerie</b> (Sala, Mobilità, Pliometria, Video) trovi gli esercizi spiegati, con i video che si aprono dentro l'app: usale quando non ricordi un esercizio.", ["Scegli la libreria giusta", "Tocca un esercizio", "Il video si apre nell'app"], "video"],
-  ["◍", "Presenze e Calendario", "In <b>Presenze</b> vedi quanti allenamenti hai fatto sul totale programmato; nel <b>Calendario</b> il tuo programma della settimana, giorno per giorno.", ["Vedi il programma della settimana", "Controlla le presenze del mese"], "calendario"],
+  ["⚙", "Impostazioni e notifiche", "In <b>Impostazioni</b> attivi le <b>notifiche</b>: se a mezzogiorno non hai ancora compilato il diario ti arriva un promemoria sul telefono. Su iPhone prima <b>aggiungi l'app alla schermata Home</b> e aprila da lì.", ["Impostazioni → «🔔 Attiva le notifiche»", "Su iPhone: prima «Aggiungi a Home»"], ""],
   ["✉", "Scrivi a Metis", "In fondo al menu c'è <b>Scrivi a Metis</b>: mandi un messaggio diretto ad Ale per segnalare un <b>errore</b> dell'app o <b>migliorie</b> che si possono apportare (o se vuoi mandare un <b>saluto</b>… ma ti costerà una pizza 🍕).", ["Segnala un bug o cosa non va", "Proponi un'idea per migliorare", "…o un saluto (offri la pizza 🍕)"], "metis"],
   ["?", "Guida e glossario", "Non sai cosa vuol dire un termine (RSI, ACWR, TUT…)? È tutto spiegato in <b>Guida e glossario</b>. Puoi rivedere questo tutorial da lì quando vuoi. Buon allenamento! 💪", ["Cerca un termine che non conosci", "Rivedi questo tutorial quando vuoi"], "guida"]
 ];
 // Tutorial ALLENATORE (per i tecnici che aggiungi)
 const TOUR_COACH = [
   ["", "Metis Performance", METIS_INTRO, [], ""],
-  ["◧", "Squadra — il colpo d'occhio", "La schermata <b>Squadra</b> ti mostra ogni atleta con lo stato (verde/giallo/rosso) da carico, forma, prontezza e aderenza, più gli alert (diario mancante, sedute saltate, fastidi). In un attimo capisci chi seguire.", ["Colori: verde/giallo/rosso = stato", "Tocca un atleta per il dettaglio"], "squadra"],
-  ["◉", "Atleti e schede", "In <b>Atleti</b> aggiungi gli atleti (nome + email), apri la loro scheda con PB, massimali e test, e ne modifichi i dati. Ogni atleta è raggruppato per disciplina (velocità, lanci, mezzofondo).", ["«＋ Nuovo atleta»: nome + email", "Apri la scheda: PB, massimali, test"], "atleti"],
-  ["▦", "Programma madre", "In <b>Programma → Pista/Palestra</b> scrivi il programma UNA volta per tutti: distanze e % (i tempi escono dal PB di ciascuno) o esercizi e %1RM (peso dal massimale). Puoi fare un <b>giorno in bici</b>, segnare <b>strada/trail con dislivello</b> (mezzofondo), <b>copiare un mesociclo da un altro atleta</b>, e scrivere il <b>focus del giorno</b> che l'atleta vede. Si salva da solo.", ["Distanze e % (o esercizi e %1RM)", "Giorno in bici · strada/trail · copia mesociclo", "Il focus del giorno lo vede l'atleta"], "programma"],
-  ["✎", "Su misura: singolo e gruppo", "Dal dettaglio di un atleta puoi <b>spostargli i giorni</b> e <b>adattargli il contenuto</b> (solo per lui). Con <b>Adatta di gruppo</b> cambi i carichi di tutti gli atleti di un gruppo in un'unica griglia. E col flag <b>«Online»</b> gli atleti seguiti da remoto finiscono in una scheda a parte.", ["Sposta i giorni / adatta il singolo", "«Adatta di gruppo»: tutti in una griglia", "Flag «Online» per gli atleti da remoto"], "adatta"],
+  ["📅", "Oggi — la giornata della squadra", "La prima pagina è <b>Oggi</b>. In alto la percentuale di allenamenti fatti e chi è <b>da gestire</b> (fastidi, prontezza bassa). Poi due riquadri con i <b>nomi</b>: <b>Diario</b> e <b>Allenamento</b>, <b style=\"color:#2f9e52\">verde</b> = fatto, <b style=\"color:#d99a00\">giallo</b> = da fare. Tocca un nome per la scheda dell'atleta.", ["In alto: % fatti e chi è da gestire", "Nomi verdi = fatto · gialli = da fare", "Tocca un nome per aprire l'atleta"], "oggicoach"],
+  ["📋", "Programma madre e personalizzati", "In fondo a <b>Oggi</b> trovi il <b>programma madre</b> del giorno (pista, palestra, bici, anche le doppie sedute) e sotto gli <b>allenamenti personalizzati</b> di chi oggi fa qualcosa di diverso. <b>Tocca il madre</b>: si apre tutto, il riscaldamento <b>in ordine con ogni esercizio</b> (andature, mobilità…), la pliometria, gli esercizi speciali e i lavori. Tocca un personalizzato per la giornata completa di quell'atleta.", ["Tocca il madre: riscaldamento esercizio per esercizio", "Pliometria, speciali, lavori in pista/palestra", "Personalizzati: la giornata di quell'atleta"], "oggicoach"],
+  ["📋", "Riepilogo del giorno", "Il pulsante <b>«Riepilogo di oggi»</b> raccoglie tempi, esercizi e RPE di chi ha chiuso la seduta, più gli allenamenti in più. Con <b>‹ ›</b> o la data rivedi anche i <b>giorni passati</b>. Fino alle 7 del mattino ti mostra ancora la giornata di ieri.", ["Oggi → «📋 Riepilogo di oggi»", "‹ › per i giorni passati", "Tempi, RPE, fastidi di tutti"], "riepilogo"],
   ["⏱", "Cronometro dal vivo", "Dalla pagina <b>Oggi</b>, con <b>«Start allenamento»</b>, apri il cronometro di gruppo. Scegli <b>da ripetuta</b> (ogni atleta ha il suo STOP) o <b>da serie/batteria</b> (partono insieme, batti i passaggi e assegni l'ordine d'arrivo). A fine allenamento i <b>tempi vanno sulla giornata di ogni atleta</b>, che li conferma e mette l'RPE.", ["Oggi → «Start allenamento»", "Ripetuta (STOP per atleta) o serie (passaggi)", "I tempi arrivano all'atleta da confermare"], "cronometro"],
-  ["◍", "Monitoraggio", "In <b>Monitoraggio</b> vedi lo <b>Screening</b> (tempi/VBT per periodo), il <b>Carico e forma</b> (ACWR, TSB), il <b>Diario</b> giorno per giorno e gli <b>Infortuni</b>. Sono dati veri: nascono da ciò che gli atleti svolgono e scrivono.", ["Screening, Carico e forma (ACWR/TSB)", "Diario e Infortuni giorno per giorno"], "monitoraggio"],
-  ["◭", "Analisi e Test", "In <b>Analisi</b> trovi Velocità target, Profilo F-V, Stima 1RM, Traino, Monitoraggio VBT, Drop Jump/RSI e la batteria Test. Ogni test ha «Come si fa» con video.", ["Profilo F-V, Velocità target, VBT…", "Ogni test ha «come si fa» col video"], "analisi"],
+  ["◧", "Squadra e Atleti", "La schermata <b>Squadra</b> ti mostra ogni atleta con lo stato (verde/giallo/rosso) da carico, forma, prontezza e aderenza. In <b>Atleti</b> aggiungi gli atleti (nome + email), apri la scheda con PB, massimali, test e il <b>Report PDF</b>. Col flag <b>«Online»</b> gli atleti seguiti da remoto finiscono in una scheda a parte; puoi segnare anche chi fa <b>solo palestra</b>.", ["Colori verde/giallo/rosso = stato", "«＋ Nuovo atleta»: nome + email", "Flag «Online» e «solo palestra»"], "squadra"],
+  ["▦", "Programma madre: mesocicli", "In <b>Programma → Pista/Palestra</b> scrivi il programma UNA volta per tutto il gruppo: distanze e % (i tempi escono dal PB di ciascuno) o esercizi e %1RM (il peso dal massimale). Si apre sul <b>mesociclo in corso</b>; quelli finiti sono in <b>«📦 Mesocicli terminati»</b>. Fino a <b>12 giorni</b> per mesociclo (anche doppie sedute), giorno in <b>bici</b>, <b>strada/trail con dislivello</b>, <b>copia</b> un mesociclo. Si salva da solo.", ["Si apre sul mesociclo in corso", "Fino a 12 giorni · bici · copia mesociclo", "«📦 Mesocicli terminati» per lo storico"], "mesocicli"],
+  ["🔥", "Riscaldamento, pliometria, speciali", "Dentro ogni giorno del programma scegli il <b>riscaldamento</b> (le parti in ordine: corsa, andature, mobilità… prese dalla pagina <b>Riscaldamento</b> dove crei i tuoi protocolli), la <b>pliometria</b>, il <b>core</b> e gli <b>esercizi speciali</b> (dalla libreria Esercizi speciali). L'atleta li trova nella sua seduta, in ordine.", ["Programma → Riscaldamento: i tuoi protocolli", "Nel giorno: plio, core, esercizi speciali", "L'atleta li vede in ordine nella seduta"], "programma"],
+  ["✎", "Su misura: singolo e gruppo", "Dal dettaglio di un atleta puoi <b>spostargli i giorni</b>, <b>adattargli il contenuto</b> o dargli un <b>programma personale</b> (solo per lui). Con <b>Adatta di gruppo</b> cambi i carichi di tutti in un'unica griglia. <b>Template microcicli</b> e <b>Piano e picco</b> ti aiutano a costruire la stagione verso la gara.", ["Sposta i giorni / adatta il singolo", "«Adatta di gruppo»: tutti in una griglia", "Template e Piano e picco per la stagione"], "adatta"],
+  ["▦", "Calendario squadra", "In <b>Calendario squadra</b> vedi la settimana di tutti: un quadratino per seduta, colorato quando è fatta. I quadratini col <b>bordo verde ＋</b> sono gli <b>allenamenti in più</b>: toccali per vedere cosa ha fatto l'atleta, col grafico della frequenza se ha caricato il file.", ["Un quadratino per seduta", "Bordo verde ＋ = allenamento in più", "Tocca per i dettagli e la FC"], "calsquadra"],
+  ["❤️", "Frequenza cardiaca (orologio)", "Quando un atleta carica il file dell'orologio, tu vedi il <b>grafico completo</b> con le ripetute, la FC di picco e media, e il recupero (battiti dopo 1′ e alla ripartenza). Con <b>«Come lo vede l'atleta»</b> vedi la versione semplice che vede lui (senza i numeri che creano ansia).", ["Grafico, ripetute, FC picco e media", "Recupero dopo 1′ e alla ripartenza", "«Come lo vede l'atleta»: la sua versione"], "orologio"],
+  ["◍", "Monitoraggio", "In <b>Monitoraggio</b>: <b>Screening</b>, <b>Andamento pista</b> (tempi per distanza, con la FC media e le ripetute degli allenamenti in più segnate ➕), <b>Andamento palestra</b>, <b>Carico e forma</b> (ACWR, TSB: contano anche gli allenamenti in più), <b>Presenze</b>, <b>Diario</b>, <b>Infortuni</b> e la nuova voce <b>Allenamenti in più</b> (chi, quanti km, minuti, RPE e FC media).", ["Andamento pista con FC e ➕ in più", "Carico e forma: ACWR / TSB", "«Allenamenti in più»: km, minuti, FC"], "monitoraggio"],
+  ["◭", "Analisi e Test", "In <b>Analisi</b> trovi Velocità target, Profilo F-V, Stima 1RM, Traino, Monitoraggio VBT, Drop Jump/RSI, i test del mezzofondo (lattato, velocità critica, ritmi) e la batteria Test. Ogni test ha «Come si fa» con video.", ["Profilo F-V, Velocità target, VBT…", "Test mezzofondo: lattato, velocità critica", "Ogni test ha «come si fa» col video"], "analisi"],
   ["🔔", "Notifiche — non ti sfugge nulla", "La <b>campanella</b> ti avvisa quando un atleta segnala un <b>fastidio</b>, o ha un <b>calo di condizione</b> o l'<b>ACWR</b> fuori range. Un doppio controllo oltre ai cruscotti.", ["Avviso se un atleta ha un fastidio", "O un calo di condizione / ACWR alto", "«✓ Visto» per gestirli"], "notifiche"],
-  ["⇅", "Report ed Export", "Nel dettaglio atleta c'è il <b>Report PDF completo</b> (con storico test, grafici e programma per mesociclo); in <b>Import/Export</b> il backup e il Report Excel con grafici.", ["Report PDF completo dell'atleta", "Storico test, grafici, mesocicli", "Export Excel per analisi"], "report"],
+  ["🧑‍🏫", "Allenatori, Gare e Wrapped", "In <b>Allenatori</b> aggiungi gli altri tecnici della società. In <b>Gare</b> metti il calendario gare per gruppo (i risultati aggiornano i PB in gara). <b>Metis Wrapped</b> crea le carte della stagione di ogni atleta da condividere.", ["«Allenatori»: aggiungi i tecnici", "«Gare»: calendario e risultati", "«Wrapped»: la stagione in carte"], ""],
+  ["⇅", "Report ed Export", "Il <b>Report settimanale</b> riassume la settimana della squadra. Nel dettaglio atleta c'è il <b>Report PDF completo</b> (storico test, grafici, programma per mesociclo); in <b>Import/Export</b> il backup e il Report Excel.", ["Report settimanale della squadra", "Report PDF completo dell'atleta", "Export Excel e backup"], "report"],
   ["✉", "Scrivi a Metis", "In fondo al menu c'è <b>Scrivi a Metis</b>: un messaggio diretto ad Ale per segnalare un <b>errore</b> dell'app o <b>migliorie</b> che si possono apportare (o se vuoi mandare un <b>saluto</b>… ma ti costerà una pizza 🍕).", ["Segnala un bug o cosa non va", "Proponi un'idea per migliorare", "…o un saluto (offri la pizza 🍕)"], "metis"],
   ["?", "Guida e glossario", "Dubbi su un termine (ACWR, RSI, TUT…)? È tutto in <b>Guida e glossario</b>, dove puoi anche rivedere questo tutorial. Buon lavoro! 💪", ["Tutti i termini spiegati semplici", "Rivedi il tutorial da qui"], "guida"]
 ];
@@ -851,8 +868,56 @@ function tourAvanti() { if (S.tourStep < _tourCorrente().length - 1) { S.tourSte
 function tourIndietro() { if (S.tourStep > 0) { S.tourStep--; S.tutI = {}; disegna(); window.scrollTo(0, 0); } }
 function tourFine() {
   if (S.utente && S.utente.ruolo === "coach") { try { localStorage.setItem("metis_tut_coach", "1"); } catch (e) { } }
+  try { localStorage.setItem(_avvChiave("tut2"), "1"); } catch (e) { }   // visto il tutorial nuovo → niente avviso
   S.onboarding = null; S.tourStep = 0; S.vista = (S.utente && S.utente.ruolo === "coach") ? "squadra" : "oggi"; disegna(); window.scrollTo(0, 0);
 }
+// ---------- AVVISI ALL'APERTURA (una sola volta per utente) ----------
+// 1) Auguri di buon anno: solo dal 1° al 7 gennaio 2027.  2) «C'è il nuovo tutorial» (v3.55): una volta sola.
+function _avvChiave(k) { const u = S.utente || {}; return "metis_visto_" + k + "_" + (u.id || u.atletaId || u.ruolo || "demo"); }
+function _avvVisto(k) { try { return !!localStorage.getItem(_avvChiave(k)); } catch (e) { return true; } }
+function _avvSegna(k) { try { localStorage.setItem(_avvChiave(k), "1"); } catch (e) { } }
+function _avvisiAvvio() {
+  if (S._avvisiFatti || !S.utente || S.onboarding || S.recupero || S.curiosando) return;
+  const v = $("velo"); if (v && v.classList.contains("on")) return;
+  S._avvisiFatti = true;
+  setTimeout(() => {
+    const v2 = $("velo"); if (!S.utente || S.onboarding || (v2 && v2.classList.contains("on"))) { S._avvisiFatti = false; return; }
+    const oggi = (typeof oggiISO === "function") ? oggiISO() : "";
+    if (oggi >= "2027-01-01" && oggi <= "2027-01-07" && !_avvVisto("auguri2027")) { _avvSegna("auguri2027"); mostraAuguri(); return; }
+    if (!_avvVisto("tut2")) { _avvSegna("tut2"); mostraNuovoTutorial(); }
+  }, 700);
+}
+function mostraAuguri() {
+  mostraFoglio(`<div style="text-align:center;padding:6px 2px 2px">
+      <div style="font-size:46px;line-height:1">🎉</div>
+      <h3 style="margin:8px 0 2px;font-size:21px">Buon anno da Metis!</h3>
+      <p class="et" style="margin:0">Un 2026 di allenamenti alle spalle, un 2027 tutto da correre.</p></div>
+    <div class="card" style="margin-top:12px;line-height:1.6;font-size:14.5px">
+      <p style="margin:0 0 10px">A breve arriveranno <b>nuovi aggiornamenti</b> dell'app e soprattutto… la <b>pubblicazione di Metis</b>! 🚀</p>
+      <p style="margin:0 0 10px">E la notizia più bella: per <b>tutti gli atleti e i coach</b> l'app sarà <b>gratis</b>. Che paraculi che siamo 😏</p>
+      <p style="margin:0">Se avete <b>modifiche</b> da fare o <b>migliorie</b> da proporre, scrivetemi in privato così le salvo (anche da «✉️ Scrivi a Metis» nel menu).</p></div>
+    <p style="text-align:center;font-size:16px;font-weight:600;margin:14px 0 4px">Buon 2027 e in bocca al lupo per la stagione! 🥷</p>
+    <p class="et" style="text-align:center;margin:0 0 14px">— Ale · Metis Performance</p>
+    <button class="btn" onclick="chiudiAuguri()">🥷 Crepi!</button>`);
+}
+function chiudiAuguri() {
+  chiudiScheda();
+  if (!_avvVisto("tut2")) { _avvSegna("tut2"); setTimeout(mostraNuovoTutorial, 250); }
+}
+function mostraNuovoTutorial() {
+  const coach = S.utente && S.utente.ruolo === "coach";
+  const cosa = coach
+    ? "la nuova pagina <b>Oggi</b> (nomi verdi e gialli, programma madre e personalizzati), il <b>riepilogo</b> anche dei giorni passati, i <b>mesocicli</b>, la <b>frequenza cardiaca</b> dall'orologio, il <b>calendario squadra</b> e il monitoraggio degli <b>allenamenti in più</b>"
+    : "gli <b>allenamenti in più</b> col file dell'orologio, la <b>frequenza cardiaca</b> delle ripetute, <b>il mio andamento</b>, gli allenamenti svolti e le <b>notifiche</b>";
+  mostraFoglio(`<div style="text-align:center;padding:6px 2px 2px">
+      <div style="font-size:44px;line-height:1">📖</div>
+      <h3 style="margin:8px 0 2px;font-size:20px">C'è il nuovo tutorial!</h3></div>
+    <p class="et" style="margin:12px 0 0;font-size:14.5px;line-height:1.6;color:var(--txt2)">Abbiamo rifatto la guida: ora spiega <b>tutto quello che c'è</b> in Metis, tra cui ${cosa}. Ci vogliono un paio di minuti, con le schermate da provare.</p>
+    <button class="btn" style="margin-top:16px" onclick="chiudiScheda();setOnboarding('tour')">▶ Guardalo ora</button>
+    <button class="btn btn-2" style="margin-top:8px" onclick="chiudiScheda()">Più tardi</button>
+    <p class="et" style="text-align:center;margin:10px 0 0;color:var(--txt3)">Lo ritrovi sempre in «Guida e glossario».</p>`);
+}
+
 function vistaTutorial() {
   const TR = _tourCorrente();
   const step = TR[S.tourStep] || TR[0];
@@ -1097,6 +1162,7 @@ function disegna() {
   else if (coach && S.vista === "prevenzione") corpo = vistaPrevenzione();
   else if (coach && S.vista === "presenze") corpo = vistaPresenzeCoach();
   else if (coach && S.vista === "diario-c") corpo = vistaDiarioCoach();
+  else if (coach && S.vista === "extra-c" && typeof vistaExtraMonitor === "function") corpo = vistaExtraMonitor();
   else if (coach && S.vista === "dati") corpo = vistaImportExport();
   else if (!coach && S.vista === "oggi") corpo = vistaOggi();
   else if (!coach && S.vista === "calendario") corpo = vistaCalendario();
@@ -1146,6 +1212,7 @@ function disegna() {
   if (_latoScroll > 0) { try { const l = $("lato"); if (l) l.scrollTop = _latoScroll; } catch (e) { } }
   // ripristino lo scorrimento ORIZZONTALE delle tabelle (.p-scroll): col +/− sul peso in «Adatta» non torna più a sinistra
   if (_hScroll.length) { try { const ps = document.querySelectorAll("#radice .p-scroll"); _hScroll.forEach((x, i) => { if (x && ps[i]) ps[i].scrollLeft = x; }); } catch (e) { } }
+  if (typeof _avvisiAvvio === "function") _avvisiAvvio();   // auguri / nuovo tutorial (una volta sola)
 }
 
 if (typeof caricaCustom === "function") caricaCustom();
