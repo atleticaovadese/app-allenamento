@@ -321,6 +321,79 @@ function _progPal(atleta) {
   const g = (atleta && typeof gruppoDi === "function") ? gruppoDi(atleta) : "vel";
   return palDi(g);
 }
+// ---------- PROGRAMMA PERSONALE FINITO (v3.57) ----------
+// Il personale ha la PRECEDENZA sul madre: quando i suoi mesocicli finiscono l'atleta NON riceve i nuovi mesocicli
+// del madre e resta SENZA allenamenti (caso reale: personale palestra finito il 13/12, il madre continua col Meso 4).
+// Ritorna null se è tutto a posto; altrimenti { a, tipo, fine, prossimo, senzaData, mm (meso madre attivo), mi }.
+function _fineMesoISO(m) { const d = new Date(m.inizio + "T00:00:00"); d.setDate(d.getDate() + nSettDi(m) * 7 - 1); return isoDiData(d); }
+function persFinito(a, tipo, dataISO, forza) {
+  if (!a || a.bloccato || a.sospeso) return null;
+  const pal = tipo === "palestra";
+  const p = pal ? (DEMO.palAtleta && DEMO.palAtleta[a.id]) : (DEMO.pistaAtleta && DEMO.pistaAtleta[a.id]);
+  if (!p || !(p.mesocicli || []).length) return null;
+  if (!forza && !programmaAssegnatoA(a.id)) return null;   // il coach ha scelto che NON segua il madre: niente avviso
+  if (!pal && atletaSoloPalestra(a)) return null;
+  const d = dataISO || ((typeof oggiISO === "function") ? oggiISO() : isoDiData(new Date()));
+  if (mesoAttivo(p, d, false)) return null;                 // il personale copre la data: tutto ok
+  const g = (typeof gruppoDi === "function") ? gruppoDi(a) : "vel";
+  const madre = pal ? palDi(g) : pistaDi(g);
+  const mm = mesoAttivo(madre, d, false);
+  if (!mm) return null;                                     // anche il madre è fermo: niente da segnalare
+  const conData = p.mesocicli.filter(m => m.inizio);
+  const fini = conData.filter(m => m.inizio <= d).map(_fineMesoISO).filter(f => f < d).sort();
+  const futuri = conData.filter(m => m.inizio > d).map(m => m.inizio).sort();
+  return { a, tipo, fine: fini.length ? fini[fini.length - 1] : "", prossimo: futuri[0] || "", senzaData: p.mesocicli.length - conData.length, mm: mm.m, mi: (madre.mesocicli || []).indexOf(mm.m) };
+}
+function persFinitiDi(lista, dataISO) {
+  const out = [];
+  (lista || []).forEach(a => ["palestra", "pista"].forEach(t => { const r = persFinito(a, t, dataISO); if (r) out.push(r); }));
+  return out;
+}
+// testo breve: «palestra: personale finito il 13/12 · il madre continua (Meso 4 dal 14/12)»
+function persFinitoTesto(r) {
+  const lab = r.tipo === "palestra" ? "palestra" : "pista";
+  const perche = r.fine ? `il suo programma personale di ${lab} è finito il ${_dataItBreve(r.fine)}`
+    : r.prossimo ? `il suo programma personale di ${lab} riprende solo il ${_dataItBreve(r.prossimo)}`
+    : `nel suo programma personale di ${lab} nessun mesociclo ha la data d'inizio per oggi`;
+  return `${perche}; il madre continua (Meso ${r.mi + 1}, dal ${_dataItBreve(r.mm.inizio)}) ma non arriva a chi ha un programma personale`;
+}
+// pulsanti: «📥 Aggiungi il Meso N del madre» (se non c'è un personale già programmato dopo) + «✎ Apri il suo programma»
+function persFinitoAzioni(r) {
+  const dai = r.prossimo ? "" : `<button class="btn" style="width:auto;padding:7px 12px;font-size:13px" onclick="dareMesoMadre('${r.a.id}','${r.tipo}')">📥 Aggiungi il Meso ${r.mi + 1} del madre</button>`;
+  return `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${dai}
+    <button class="btn btn-2" style="width:auto;padding:7px 12px;font-size:13px" onclick="apriProgPersonale('${r.a.id}','${r.tipo}')">✎ Apri il suo programma</button></div>`;
+}
+// copia il mesociclo IN CORSO del madre nel programma personale (come «Estendi», ma per un solo atleta e subito)
+function dareMesoMadre(aid, tipo) {
+  const a = (DEMO.atleti || []).find(x => x.id === aid);
+  const r = persFinito(a, tipo, null, true);
+  if (!r) { alert("Questo atleta ha già un mesociclo per oggi (oppure il madre non ne ha uno in corso)."); disegna(); return; }
+  const pal = tipo === "palestra", lab = pal ? "palestra" : "pista";
+  const p = pal ? DEMO.palAtleta[aid] : DEMO.pistaAtleta[aid];
+  if (typeof confirm === "function" && !confirm(`Copio il Meso ${r.mi + 1} del madre (${_dataItBreve(r.mm.inizio)} → ${_dataItBreve(_fineMesoISO(r.mm))}) nel programma di ${lab} personale di ${a.nome}.\n\nDa subito rivede gli allenamenti sul suo calendario. Poi, se vuoi, lo personalizzi dal suo programma.`)) return;
+  const metti = prog => {
+    if (!prog) return;
+    prog.mesocicli = prog.mesocicli || [];
+    const clone = JSON.parse(JSON.stringify(r.mm));
+    const i = prog.mesocicli.findIndex(m => m.inizio === r.mm.inizio);
+    if (i >= 0) prog.mesocicli[i] = clone; else prog.mesocicli.push(clone);
+  };
+  metti(p);
+  const dk = pal ? "draftPalAtleta" : "draftPistaAtleta";
+  if (DEMO[dk] && DEMO[dk][aid]) metti(DEMO[dk][aid]);   // bozza aperta nell'editor: stessa aggiunta, così un «Salva» dopo non la toglie
+  if (typeof _invalidaSeduteGen === "function") _invalidaSeduteGen();
+  if (typeof salvaCustom === "function") salvaCustom();
+  alert(`✓ Fatto: ${a.nome} ha di nuovo il programma di ${lab} (Meso ${r.mi + 1} del madre). Lo vede subito.`);
+  disegna();
+}
+// apre l'editor del programma personale di un atleta (pista o palestra) da qualsiasi schermata
+function apriProgPersonale(aid, tipo) {
+  const a = (DEMO.atleti || []).find(x => x.id === aid); if (!a) return;
+  vai(tipo === "palestra" ? "palestra" : "pista");
+  S.progAtleta = aid; S.progGruppo = (typeof gruppoDi === "function") ? gruppoDi(a) : "vel";
+  S.pistaMeso = 0; S.pistaGiorno = 0; S.palMeso = 0; S.palGiorno = 0; S._mesoCtx = {};
+  disegna(); window.scrollTo(0, 0);
+}
 // COACH — estende il mesociclo MOSTRATO del madre (gruppo corrente) ai programmi PERSONALI di atleti SCELTI
 // → "rientrano nel madre" per quel blocco, senza toccare il resto del loro programma (es. meso 1 modificato,
 // meso 2 uguale agli altri). Apre una finestra con le caselline per scegliere chi includere.
@@ -482,14 +555,24 @@ function toggleAssegna(id) {
 function _barraProgrammaMadre(g) {
   const atl = (typeof atletiDelGruppo === "function") ? atletiDelGruppo(g) : [];
   const fuori = atl.filter(a => !programmaAssegnatoA(a.id));
-  const nAss = atl.length - fuori.length;
   const esc = v => (typeof escH === "function") ? escH(v) : String(v == null ? "" : v);
+  // chi ha un programma PERSONALE di questo tipo NON riceve il madre (prima risultava tra «chi lo segue»: ingannava)
+  const tipo = S.vista === "palestra" ? "palestra" : "pista";
+  const store = tipo === "palestra" ? DEMO.palAtleta : DEMO.pistaAtleta;
+  const conPers = atl.filter(a => programmaAssegnatoA(a.id) && store && store[a.id] && (store[a.id].mesocicli || []).length);
+  const nMadre = atl.length - fuori.length - conPers.length;
+  const nomi = l => `${l.slice(0, 4).map(a => esc(a.nome)).join(", ")}${l.length > 4 ? ` e altri ${l.length - 4}` : ""}`;
   const nota = !atl.length ? "Nessun atleta in questo gruppo."
-    : !fuori.length ? "Lo seguono tutti gli atleti del gruppo."
-    : `Non lo seguono: ${fuori.slice(0, 4).map(a => esc(a.nome)).join(", ")}${fuori.length > 4 ? ` e altri ${fuori.length - 4}` : ""}.`;
+    : (!fuori.length && !conPers.length) ? "Lo seguono tutti gli atleti del gruppo."
+    : [fuori.length ? `Non lo seguono: ${nomi(fuori)}.` : "",
+       conPers.length ? `👤 Con programma personale (le modifiche del madre <b>non</b> arrivano a loro: per dargli un mesociclo usa «Estendi ai personali»): ${nomi(conPers)}.` : ""].filter(Boolean).join("<br>");
+  // ⚠️ personale FINITO mentre il madre continua → quell'atleta oggi non ha allenamenti di questo tipo
+  const finiti = (typeof persFinitiDi === "function") ? persFinitiDi(atl).filter(r => r.tipo === tipo) : [];
+  const avvisi = finiti.map(r => `<div class="card" style="border-color:rgba(240,80,80,.6);margin:10px 0 0">
+      <p class="et" style="margin:0;color:var(--rosso)">⚠️ <b>${esc(r.a.nome)} non ha allenamenti di ${tipo}</b>: ${persFinitoTesto(r)}.</p>${persFinitoAzioni(r)}</div>`).join("");
   return `<button class="btn btn-2" style="margin-top:12px;text-align:left;display:flex;align-items:center;gap:10px" onclick="apriChiSegue('${g}')">
-      <span style="font-size:20px">👥</span><span style="flex:1"><b>Chi segue questo programma</b><br><span class="et" style="margin:0">${nAss} su ${atl.length} atleti · tocca per scegliere</span></span><span class="freccia">›</span></button>
-    <p class="et" style="margin:6px 0 0">${nota}</p>
+      <span style="font-size:20px">👥</span><span style="flex:1"><b>Chi segue questo programma</b><br><span class="et" style="margin:0">${nMadre} su ${atl.length} atleti${conPers.length ? ` · ${conPers.length} con programma personale` : ""} · tocca per scegliere</span></span><span class="freccia">›</span></button>
+    <p class="et" style="margin:6px 0 0">${nota}</p>${avvisi}
     <button class="btn btn-2" style="width:auto;padding:7px 12px;font-size:13px;margin-top:10px" onclick="apriStampaProgramma('${g}')">🖨 Stampa in PDF</button>`;
 }
 // finestra «chi segue il madre»: cerca, spunta/togli, tutti/nessuno (senza 200 nomi in pagina)

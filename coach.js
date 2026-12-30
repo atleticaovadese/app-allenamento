@@ -217,6 +217,9 @@ function vistaOggiCoach() {
   const esc = _escO;
   const _pr = x => (typeof _notifPront === "function") ? _notifPront(x.dObj) : null;
   const daGestire = info.filter(x => x.dObj && (x.dObj.fastidi || (_pr(x) != null && _pr(x) < 2.5)));
+  // 📭 programma PERSONALE finito mentre il madre continua → quell'atleta non ha più allenamenti (v3.57)
+  const finiti = (typeof persFinitiDi === "function") ? persFinitiDi(lista, oggi) : [];
+  const nGest = daGestire.length + finiti.length;
   const extraOggi = info.filter(x => x.extra.length);
   const iniz = n => (String(n || "").trim().split(/\s+/).slice(0, 2).map(w => w[0] || "").join("") || "?").toUpperCase();
   const av = (n, cls) => `<span class="av ${cls || ""}">${iniz(n)}</span>`;
@@ -289,7 +292,7 @@ function vistaOggiCoach() {
     <div class="oggi-mini">
       <div><b style="color:${daFare ? "var(--ambra,#e6a83c)" : "var(--verde)"}">${daFare}</b><span>da fare</span></div>
       <div><b>${diarioN}/${lista.length}</b><span>diario</span></div>
-      <div><b style="color:${daGestire.length ? "var(--rosso)" : "var(--verde)"}">${daGestire.length}</b><span>da gestire</span></div>
+      <div><b style="color:${nGest ? "var(--rosso)" : "var(--verde)"}">${nGest}</b><span>da gestire</span></div>
     </div></div>`;
   const nRiep = (typeof _riepNChiuse === "function") ? _riepNChiuse(g) : 0;
   const ieriRiep = (typeof giornoRiepilogo === "function") && giornoRiepilogo() !== oggi;
@@ -301,7 +304,9 @@ function vistaOggiCoach() {
   ${(g !== "online" && typeof avviaCronoLive === "function") ? `<button class="btn cl-start" onclick="avviaCronoLive()">⏱ Start allenamento · cronometro di gruppo</button>` : ""}
   ${daGestire.length
       ? `<p class="sez" style="color:var(--rosso)">⚠️ Da gestire oggi · ${daGestire.length}</p>${daGestire.map(rigaGest).join("")}`
-      : `<div class="card ok-card"><p class="et" style="margin:0;color:var(--verde)">✓ Nessuna criticità oggi: nessun fastidio o prontezza bassa.</p></div>`}
+      : (finiti.length ? "" : `<div class="card ok-card"><p class="et" style="margin:0;color:var(--verde)">✓ Nessuna criticità oggi: nessun fastidio o prontezza bassa.</p></div>`)}
+  ${finiti.length ? `<p class="sez" style="color:var(--rosso)">📭 Senza allenamenti · programma personale finito · ${finiti.length}</p>` +
+      finiti.map(r => `<div class="card" style="border-color:rgba(240,80,80,.6)"><p class="et" style="margin:0"><b style="color:var(--txt)">${esc(r.a.nome)}</b> non vede allenamenti di ${r.tipo}: ${persFinitoTesto(r)}.</p>${persFinitoAzioni(r)}</div>`).join("") : ""}
   ${diarioHtml}
   ${allenaHtml}
   ${extraHtml}
@@ -770,7 +775,7 @@ function _notifKey(atletaId, tipo, sig) { return atletaId + "|" + tipo + "|" + s
 function _hashLeggero(str) { let h = 0; for (let i = 0; i < str.length; i++) { h = (h * 31 + str.charCodeAt(i)) | 0; } return Math.abs(h).toString(36); }
 // avvisi IMPORTANTI ("Da gestire", fanno il numero rosso): infortuni/fastidi, calo condizione/prontezza, sforzo alto, carico (monitor), ACWR ALTO.
 // Informazioni (non urgenti, ripiegate, niente numero): corsa extra, lavoro non completato, ACWR basso.
-const _NOTIF_IMP = { infortunio: 1, fastidio: 1, monitor: 1, prontezza: 1, sforzo: 1, adatta: 1 };
+const _NOTIF_IMP = { infortunio: 1, fastidio: 1, monitor: 1, prontezza: 1, sforzo: 1, adatta: 1, progfinito: 1 };
 function _notifImp(tipo, lv) {
   if (tipo === "acwr") return lv === "r";   // ACWR alto = da gestire; ACWR basso = informazione
   return !!_NOTIF_IMP[tipo];
@@ -839,6 +844,8 @@ function notificheCoach(includiVisti) {
         add(a, "incompleto", "y", sv.data, `Non completato · «${nome}»${dett}${it.notaAtleta ? " — " + it.notaAtleta : ""}`, "nc|" + sv.data + "|" + nome);
       });
     });
+    // programma PERSONALE finito mentre il madre continua → non ha più allenamenti (ricompare se cambia il blocco)
+    if (typeof persFinitiDi === "function") persFinitiDi([a]).forEach(r => add(a, "progfinito", "r", r.fine || "", `Senza allenamenti di ${r.tipo}: ${persFinitoTesto(r)}. Sistemalo da Programma → ${r.tipo === "palestra" ? "Palestra" : "Pista"} → Singolo atleta (o da Oggi).`, r.tipo + "|" + r.fine + "|" + r.mm.inizio));
     // atleta PRO che ha adattato il proprio programma → notifica al coach (ricompare se cambia qualcosa)
     const adS = DEMO.adattaSelf && DEMO.adattaSelf[a.id];
     if (adS && Object.keys(adS).length) {
@@ -909,7 +916,8 @@ const CAT_NOTIF = [
   { k: "prontezza", nome: "Stato prontezza", ico: "🔋" },
   { k: "rpe", nome: "RPE alto", ico: "🥵" },
   { k: "nonchiuso", nome: "Allenamento non chiuso", ico: "⛔" },
-  { k: "adatta", nome: "Programma adattato", ico: "✎" }
+  { k: "adatta", nome: "Programma adattato", ico: "✎" },
+  { k: "senzaprog", nome: "Senza allenamenti", ico: "📭" }
 ];
 // a quale categoria (tra le 5) appartiene una notifica; null = non si mostra (es. allenamento in più, diario/sedute saltate).
 // per 'monitor' (alert testuale) decide dalle parole chiave.
@@ -918,6 +926,7 @@ function _catNotif(x) {
   if (t === "infortunio" || t === "fastidio") return "infortuni";
   if (t === "incompleto") return "nonchiuso";
   if (t === "adatta") return "adatta";
+  if (t === "progfinito") return "senzaprog";
   if (t === "sforzo") return "rpe";
   if (t === "prontezza") return "prontezza";
   if (t === "acwr") return "acwr";
@@ -944,7 +953,7 @@ async function leggiNotifCat(atletaId, catKey) {
 function _notifGruppiHTML(list, catKey) {
   const esc = s => String(s).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
   const dl = v => v ? (typeof fmtDataAnno === "function" ? fmtDataAnno(v) : v) : "";
-  const ico = t => ({ infortunio: "🩹", fastidio: "🩹", prontezza: "🔋", acwr: "📈", monitor: "⚠️", sforzo: "🥵", incompleto: "⛔", extra: "🏃", adatta: "✎" })[t] || "•";
+  const ico = t => ({ infortunio: "🩹", fastidio: "🩹", prontezza: "🔋", acwr: "📈", monitor: "⚠️", sforzo: "🥵", incompleto: "⛔", extra: "🏃", adatta: "✎", progfinito: "📭" })[t] || "•";
   const col = lv => lv === "r" ? "#c0392b" : lv === "y" ? "#d99000" : "#3a9a5a";
   const rankLv = { r: 0, y: 1, v: 2 };
   const perAtl = {};

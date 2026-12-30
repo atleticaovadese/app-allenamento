@@ -1121,7 +1121,7 @@ function _bozzaModificata(tipo) { const c = _progCtx(tipo), d = c.draft(), l = c
 function _progUndoLeggi() { try { return JSON.parse(localStorage.getItem("metis_progundo") || "{}"); } catch (e) { return {}; } }
 function _progUndoScrivi(o) { try { localStorage.setItem("metis_progundo", JSON.stringify(o)); } catch (e) { /* localStorage pieno/non disp. */ } }
 function _haUndo(tipo) { const e = _progUndoLeggi()[_progCtx(tipo).undoKey]; return !!(e && e.prev); }
-function salvaProgMadre(tipo) {
+function salvaProgMadre(tipo, silenzioso) {
   const c = _progCtx(tipo), d = c.draft();
   if (d) {
     // fotografo la versione ATTUALE (prima di questo salvataggio) così si può annullare
@@ -1132,8 +1132,9 @@ function salvaProgMadre(tipo) {
     if (typeof salvaCustom === "function") salvaCustom();
   }
   S.progSbloccato = false;   // ri-blocca dopo il salvataggio: per modificare ancora serve di nuovo la password
+  if (silenzioso) { if (typeof avvisoBreve === "function") avvisoBreve("✓ Programma salvato"); return; }   // salvato uscendo dall'editor
   disegna(); window.scrollTo(0, 0);
-  if (typeof alert === "function") alert((c.perso ? "✓ Programma di " + c.nome + " salvato: ora lo vede lui." : "✓ Programma salvato: ora è attivo per gli atleti del gruppo che lo seguono.") + "\nPuoi tornare indietro con «↩️ Annulla l'ultimo salvataggio».");
+  if (typeof alert === "function") alert((c.perso ? "✓ Programma di " + c.nome + " salvato: ora lo vede sul suo calendario." : "✓ Programma salvato: ora è attivo per gli atleti del gruppo che lo seguono.") + "\nPuoi tornare indietro con «↩️ Annulla l'ultimo salvataggio».");
 }
 // ripristina la versione salvata PRIMA dell'ultimo salvataggio di questo programma
 function annullaUltimoSalvataggio(tipo) {
@@ -1162,9 +1163,8 @@ function _barraSalvaMadre(tipo) {
   // archivio dei terminati: sola lettura (se ci sono modifiche non salvate su altri mesocicli, la barra resta)
   if (!mod && typeof progBloccato === "function" && progBloccato()) return "";
   const undo = _haUndo(tipo);
-  const chi = c.perso ? ("il programma di <b>" + String(c.nome).replace(/</g, "&lt;") + "</b>") : "il programma madre del gruppo";
   return `<div class="card" style="position:sticky;bottom:8px;${mod ? "border-color:var(--verde)" : ""};box-shadow:0 -2px 10px rgba(0,0,0,.15)">
-    <p class="et" style="margin:0 0 8px;${mod ? "color:var(--ambra,#e6a83c)" : "color:var(--txt3)"}">${mod ? `✏️ Hai <b>modifiche non salvate</b>: valgono ${c.perso ? "per l'atleta" : "per il gruppo"} solo dopo «Salva». <span style="color:var(--txt3)">(dopo il salvataggio si ri-blocca)</span>` : `Le modifiche a ${chi} si applicano solo quando premi «Salva».`}</p>
+    <p class="et" style="margin:0 0 8px;${mod ? "color:var(--ambra,#e6a83c)" : "color:var(--txt3)"}">${mod ? `✏️ Hai <b>modifiche non salvate</b>: valgono ${c.perso ? "per l'atleta" : "per il gruppo"} solo dopo «Salva». <span style="color:var(--txt3)">(dopo il salvataggio si ri-blocca)</span>` : `Le modifiche ${c.perso ? "al programma di <b>" + String(c.nome).replace(/</g, "&lt;") + "</b>" : "al programma madre del gruppo"} si applicano solo quando premi «💾 Salva programma».`}</p>
     <div style="display:flex;gap:8px">
       <button class="btn" style="flex:1${mod ? "" : ";opacity:.55"}" onclick="salvaProgMadre('${tipo}')">💾 Salva programma</button>
       ${mod ? `<button class="btn btn-2" style="width:auto;padding:10px 14px" onclick="annullaProgMadre('${tipo}')">Annulla</button>` : ""}
@@ -1273,9 +1273,19 @@ function _tabMesoHTML(tipo) {
 }
 // tutti i mesocicli sono terminati: niente editor, solo come crearne uno nuovo (e l'archivio)
 function _vistaNessunMesoAttivo(tipo) {
+  // programma PERSONALE: finché non c'è un mesociclo in corso l'atleta NON vede allenamenti (il madre non gli arriva)
+  let pers = "";
+  if (S.progAtleta) {
+    const a = (DEMO.atleti || []).find(x => x.id === S.progAtleta);
+    const r = (a && typeof persFinito === "function") ? persFinito(a, tipo, null, true) : null;
+    const nm = a ? String(a.nome).replace(/</g, "&lt;") : "l'atleta";
+    pers = `<p class="et" style="margin:8px 0 0;color:var(--rosso)">⚠️ Intanto <b>${nm} non vede allenamenti di ${tipo === "palestra" ? "palestra" : "pista"}</b>: il programma madre del gruppo non arriva a chi ha un programma personale.</p>` +
+      (r && !r.prossimo ? `<button class="btn" style="margin-top:10px" onclick="dareMesoMadre('${a.id}','${tipo}')">📥 Prendi il Meso ${r.mi + 1} del madre (in corso, dal ${_dataItBreve(r.mm.inizio)})</button>
+        <p class="et" style="margin:6px 0 0;color:var(--txt3)">Lo copia qui, già con le date: poi puoi personalizzarlo.</p>` : "");
+  }
   return (typeof selettoreProgGruppo === "function" ? selettoreProgGruppo() : "") + _tabMesoHTML(tipo) +
     `<div class="card" style="border-color:rgba(77,154,255,.4)"><h3 style="margin:0 0 6px">Nessun mesociclo in corso</h3>
-      <p class="et" style="margin:0">Tutti i mesocicli sono <b>terminati</b> (li trovi in «📦 Mesocicli terminati»). Crea il prossimo con <b>＋</b> (vuoto) oppure <b>⧉ copia</b> (copia dell'ultimo).</p></div>` +
+      <p class="et" style="margin:0">Tutti i mesocicli sono <b>terminati</b> (li trovi in «📦 Mesocicli terminati»). Crea il prossimo con <b>＋</b> (vuoto) oppure <b>⧉ copia</b> (copia dell'ultimo).</p>${pers}</div>` +
     (typeof _barraSalvaMadre === "function" ? _barraSalvaMadre(tipo) : "");
 }
 

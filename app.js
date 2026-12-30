@@ -307,7 +307,17 @@ function aggiornaMenu() {
   $("ombra").classList.toggle("on", S.menu);
 }
 function apriGruppo(g) { S.gruppi[g] = !S.gruppi[g]; disegna(); }
-function vai(v) { if (v !== "pista" && v !== "palestra") S.progAtleta = null; /* uscendo dall'editor si torna al MADRE (prima riapriva il personale dell'ultimo atleta) */ if ((v === "pista" || v === "palestra") && S.vista !== v) { S._mesoCtx = {}; S.mesoArch = {}; } /* entrando nel programma si riparte dal mesociclo IN CORSO */ S.vista = v; S.seduta = null; S.share = null; if (S.cronoLive) { S.cronoLive = null; if (typeof _clStopTick === "function") _clStopTick(); } S.stampaProg = null; S.stampaProgMeso = null; S.stampaProgAtleti = null; S.atletaSel = null; S.diarioAtleta = null; S.spostaGiorni = null; S.adatta = null; S.adattaGruppo = null; S.sedSvolte = null; S.report = null; S.libCat = null; S.libQuery = null; S.routineEdit = null; S.esercizioEdit = null; S.mostraScheda = false; S.nuovoAtleta = null; S.infortunio = null; S.risultatoGara = null; S.modificaDati = null; S.nuovoTest = false; S.calOff = 0; S.pianoGrafici = false; S.pistaMeso = 0; S.pistaGiorno = 0; S.palMeso = 0; S.palGiorno = 0; S.coachData = null; S.notifApri = null; S.modEdit = null; S.riepMeso = null; S._metisInviato = null; S.progSbloccato = false; S.menu = false; disegna(); window.scrollTo(0, 0); }
+// uscendo dall'editor di un programma con modifiche NON salvate: chiede di salvarle (prima restavano solo in bozza
+// e alla chiusura dell'app si perdevano → «ho aggiunto gli allenamenti ma non spuntano»)
+function _lasciaEditorOk(v) {
+  const t = S.vista;
+  if ((t !== "pista" && t !== "palestra") || v === t || typeof _bozzaModificata !== "function") return true;
+  let mod = false; try { mod = _bozzaModificata(t); } catch (e) { mod = false; }
+  if (!mod || typeof confirm !== "function") return true;
+  if (confirm("✏️ In questo programma ci sono modifiche NON salvate: gli atleti non le vedono finché non premi «💾 Salva programma».\n\nOK = salva adesso ed esci\nAnnulla = resta qui")) { salvaProgMadre(t, true); return true; }
+  return false;
+}
+function vai(v) { if (!_lasciaEditorOk(v)) return; if (v !== "pista" && v !== "palestra") S.progAtleta = null; /* uscendo dall'editor si torna al MADRE (prima riapriva il personale dell'ultimo atleta) */ if ((v === "pista" || v === "palestra") && S.vista !== v) { S._mesoCtx = {}; S.mesoArch = {}; } /* entrando nel programma si riparte dal mesociclo IN CORSO */ S.vista = v; S.seduta = null; S.share = null; if (S.cronoLive) { S.cronoLive = null; if (typeof _clStopTick === "function") _clStopTick(); } S.stampaProg = null; S.stampaProgMeso = null; S.stampaProgAtleti = null; S.atletaSel = null; S.diarioAtleta = null; S.spostaGiorni = null; S.adatta = null; S.adattaGruppo = null; S.sedSvolte = null; S.report = null; S.libCat = null; S.libQuery = null; S.routineEdit = null; S.esercizioEdit = null; S.mostraScheda = false; S.nuovoAtleta = null; S.infortunio = null; S.risultatoGara = null; S.modificaDati = null; S.nuovoTest = false; S.calOff = 0; S.pianoGrafici = false; S.pistaMeso = 0; S.pistaGiorno = 0; S.palMeso = 0; S.palGiorno = 0; S.coachData = null; S.notifApri = null; S.modEdit = null; S.riepMeso = null; S._metisInviato = null; S.progSbloccato = false; S.menu = false; disegna(); window.scrollTo(0, 0); }
 
 // atleta attualmente loggato (o il primo, in anteprima)
 function atletaCorrente() {
