@@ -1158,13 +1158,9 @@ function annullaProgMadre(tipo) {
 function _barraSalvaMadre(tipo) {
   const c = _progCtx(tipo);
   // LUCCHETTO: se il mesociclo è finito, non si salva (né si modifica): prima si preme «Sblocca» (un tocco).
-  if (typeof progBloccato === "function" && progBloccato()) {
-    return `<div class="card" style="position:sticky;bottom:8px;border-color:rgba(240,168,60,.6);box-shadow:0 -2px 10px rgba(0,0,0,.15)">
-      <p class="et" style="margin:0 0 8px;color:var(--ambra,#e6a83c)">🔒 Mesociclo <b>finito</b>: per modificarlo e salvarlo, premi «Sblocca» (un tocco).</p>
-      <button class="btn" style="width:100%" onclick="sbloccaProg()">🔓 Sblocca per modificare</button>
-    </div>`;
-  }
   const mod = _bozzaModificata(tipo);
+  // archivio dei terminati: sola lettura (se ci sono modifiche non salvate su altri mesocicli, la barra resta)
+  if (!mod && typeof progBloccato === "function" && progBloccato()) return "";
   const undo = _haUndo(tipo);
   const chi = c.perso ? ("il programma di <b>" + String(c.nome).replace(/</g, "&lt;") + "</b>") : "il programma madre del gruppo";
   return `<div class="card" style="position:sticky;bottom:8px;${mod ? "border-color:var(--verde)" : ""};box-shadow:0 -2px 10px rgba(0,0,0,.15)">
@@ -1176,8 +1172,7 @@ function _barraSalvaMadre(tipo) {
     ${undo ? `<button class="btn btn-2" style="width:100%;margin-top:8px" onclick="annullaUltimoSalvataggio('${tipo}')">↩️ Annulla l'ultimo salvataggio (torna a prima)</button>` : ""}
   </div>`;
 }
-// ---- LUCCHETTO dei programmi: un mesociclo FINITO è bloccato finché non si preme «Sblocca» (un tocco, niente password).
-// Dopo ogni salvataggio si ri-blocca da solo, così non si cambia per sbaglio il programma sbagliato. ----
+// ---- MESOCICLI FINITI: sola lettura, nell'archivio «📦 Mesocicli terminati» (vedi _tabMesoHTML) ----
 // mesociclo mostrato nell'editor corrente (pista vel/mezzo/lanci o palestra)
 function _mesoShown() {
   const pal = (typeof S !== "undefined" && S.vista === "palestra");
@@ -1201,32 +1196,87 @@ function _mesoUltimoGiorno(m) {
   const iso = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
   return (typeof _dataItBreve === "function") ? _dataItBreve(iso) : iso;
 }
-// LUCCHETTO: scatta SOLO sui mesocicli FINITI (così la password si usa il meno possibile).
-// Quelli in corso/futuri si modificano liberamente. Un finito si sblocca con un tocco su «Sblocca».
-function progBloccato() { return !S.progSbloccato && _mesoFinito(_mesoShown()); }
-function _lk(html) { return progBloccato() ? `<div style="pointer-events:none;opacity:.5;filter:grayscale(.35)" aria-disabled="true">${html}</div>` : html; }
-function sbloccaProg() {
-  // UN TOCCO SOLO, niente password: su iPad/telefono (app installata) il popup del prompt
-  // a volte non compariva e non si riusciva a sbloccare. Il mesociclo finito resta segnalato,
-  // ma per modificarlo basta premere «Sblocca». Vale per tutti i programmi (pista + palestra).
-  S.progSbloccato = true; disegna(); window.scrollTo(0, 0);
+// MESOCICLI TERMINATI = ARCHIVIO (v3.53): un mesociclo finito non si modifica più. Esce dalle linguette
+// e va nel pulsante «📦 Mesocicli terminati», dove si vede com'era (sola lettura, niente «Sblocca»).
+// L'editor si apre sul mesociclo IN CORSO; quelli aggiunti dopo restano accanto, pronti.
+function progBloccato() { return _mesoFinito(_mesoShown()); }
+function _lk(html) { return progBloccato() ? `<fieldset disabled class="ro-meso" style="border:0;padding:0;margin:0;min-width:0">${html}</fieldset>` : html; }
+function _barraLock() { return ""; }   // l'avviso del terminato ora è nel riquadro dell'archivio (_tabMesoHTML)
+function _mesoTipo() { return (typeof S !== "undefined" && S.vista === "palestra") ? "palestra" : "pista"; }
+function _mcDi(tipo) { const p = tipo === "palestra" ? palestraInit() : pistaInit(); return (p && p.mesocicli) || []; }
+function _mesoInCorso(m) { return !!(m && m.inizio && !_mesoFinito(m) && m.inizio <= oggiISO()); }
+// quale mesociclo aprire: quello in corso → altrimenti il primo non finito (in preparazione) → -1 = tutti terminati
+function _mesoIdxCorrente(mc) {
+  let i = mc.findIndex(_mesoInCorso); if (i >= 0) return i;
+  return mc.findIndex(m => !_mesoFinito(m));
 }
-function bloccaProg() { S.progSbloccato = false; disegna(); }
-function _barraLock() {
-  const m = _mesoShown();
-  if (!_mesoFinito(m)) return "";   // mesociclo in corso/futuro: modificabile liberamente, nessun lucchetto
-  const ug = _mesoUltimoGiorno(m);
-  return progBloccato()
-    ? `<div class="card" style="border-color:rgba(240,168,60,.6);background:rgba(240,168,60,.08);display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-        <span style="font-size:20px">🔒</span>
-        <p class="et" style="margin:0;flex:1;min-width:150px;color:var(--ambra,#e6a83c)"><b>Mesociclo finito${ug ? ` (ultimo allenamento ${ug})` : ""}</b>: bloccato per non cambiarlo per sbaglio. Sblocca per modificare.</p>
-        <button class="btn" style="width:auto;padding:8px 16px" onclick="sbloccaProg()">🔓 Sblocca</button>
-      </div>`
-    : `<div class="card" style="border-color:rgba(124,194,67,.4);display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-        <span style="font-size:18px">🔓</span>
-        <p class="et" style="margin:0;flex:1;min-width:150px;color:var(--verde)"><b>Mesociclo finito — sbloccato</b>: puoi modificare (si ri-blocca dopo il salvataggio).</p>
-        <button class="btn btn-2" style="width:auto;padding:7px 12px;font-size:13px" onclick="bloccaProg()">🔒 Blocca ora</button>
-      </div>`;
+// sistema il mesociclo mostrato: all'apertura (o cambio gruppo/atleta) va su quello in corso; un terminato
+// si vede solo dentro l'archivio. Ritorna l'indice (−1 = nessun mesociclo attivo).
+function _mesoNormalizza(tipo) {
+  const mc = _mcDi(tipo), k = tipo === "palestra" ? "palMeso" : "pistaMeso", kg = tipo === "palestra" ? "palGiorno" : "pistaGiorno";
+  S.mesoArch = S.mesoArch || {}; S._mesoCtx = S._mesoCtx || {};
+  const ctx = (S.progGruppo || "vel") + "|" + (S.progAtleta || "");
+  const nuovoCtx = S._mesoCtx[tipo] !== ctx;
+  if (nuovoCtx) { S._mesoCtx[tipo] = ctx; S.mesoArch[tipo] = false; }
+  if (S.mesoArch[tipo]) {
+    if (_mesoFinito(mc[S[k]])) return S[k];
+    const fin = mc.map((m, i) => _mesoFinito(m) ? i : -1).filter(i => i >= 0);
+    if (fin.length) { S[k] = fin[fin.length - 1]; S[kg] = 0; return S[k]; }
+    S.mesoArch[tipo] = false;
+  }
+  if (nuovoCtx || !(S[k] >= 0) || S[k] >= mc.length || _mesoFinito(mc[S[k]])) {
+    const c = _mesoIdxCorrente(mc);
+    if (c !== S[k]) { S[k] = c; S[kg] = 0; }
+  }
+  return S[k];
+}
+function mesoArchivio(tipo, on) {
+  S.mesoArch = S.mesoArch || {}; S.mesoArch[tipo] = !!on;
+  const k = tipo === "palestra" ? "palMeso" : "pistaMeso", kg = tipo === "palestra" ? "palGiorno" : "pistaGiorno", mc = _mcDi(tipo);
+  if (on) { const fin = mc.map((m, i) => _mesoFinito(m) ? i : -1).filter(i => i >= 0); if (fin.length) S[k] = fin[fin.length - 1]; }
+  else S[k] = _mesoIdxCorrente(mc);
+  S[kg] = 0; disegna();
+}
+function _mesoPeriodo(m) {
+  if (!m || !m.inizio) return "da programmare";
+  const nS = (typeof nSettDi === "function") ? nSettDi(m) : 4;
+  const d = new Date(m.inizio + "T00:00:00"); d.setDate(d.getDate() + nS * 7 - 1);
+  const fine = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  const f = x => (typeof _dataItBreve === "function") ? _dataItBreve(x) : x;
+  return `${f(m.inizio)} → ${f(fine)}`;
+}
+// linguette dei mesocicli (pista vel/mezzo/lanci e palestra): solo in corso + prossimi; i terminati nel pulsante archivio
+function _tabMesoHTML(tipo) {
+  const pal = tipo === "palestra", mc = _mcDi(tipo), cur = pal ? S.palMeso : S.pistaMeso;
+  const f = pal ? { sel: "selPalMeso", add: "palAddMeso", cp: "palCopiaMesoPrec", del: "palDelMeso" } : { sel: "selMeso", add: "pistaAddMeso", cp: "pistaCopiaMesoPrec", del: "pistaDelMeso" };
+  const tutti = mc.map((m, i) => ({ m, i }));
+  const fin = tutti.filter(x => _mesoFinito(x.m)), att = tutti.filter(x => !_mesoFinito(x.m));
+  const pic = (t, col) => `<span style="display:block;font-size:10.5px;font-weight:400;opacity:.85${col ? ";color:" + col : ""}">${t}</span>`;
+  if (S.mesoArch && S.mesoArch[tipo]) {
+    const m = mc[cur];
+    return `<div class="card" style="border-color:rgba(150,160,185,.55);background:rgba(150,160,185,.06)">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <b style="font-size:14px">📦 Mesocicli terminati</b><span class="et" style="margin:0">· solo da vedere</span>
+        <button class="btn btn-2" style="width:auto;padding:7px 12px;font-size:13px;margin-left:auto" onclick="mesoArchivio('${tipo}',false)">← Torna al mesociclo in corso</button>
+      </div>
+      <div class="tabbar" style="flex-wrap:wrap;margin:10px 0 0">${fin.map(x => `<button class="${x.i === cur ? "on" : ""}" onclick="${f.sel}(${x.i})">Meso ${x.i + 1}${pic(_mesoPeriodo(x.m))}</button>`).join("")}</div>
+      ${m ? `<p class="et" style="margin:8px 0 0">🔒 <b>Meso ${cur + 1}</b> (${_mesoPeriodo(m)}) è terminato: lo vedi com'era, ma <b>non si può modificare</b>.</p>` : ""}
+    </div>`;
+  }
+  const tabs = att.map(x => `<button class="${x.i === cur ? "on" : ""}" onclick="${f.sel}(${x.i})">Meso ${x.i + 1}${_mesoInCorso(x.m) ? pic("● in corso", x.i === cur ? "#fff" : "var(--verde)") : pic(x.m.inizio ? "prossimo" : "da programmare")}</button>`).join("");
+  const archBtn = fin.length ? `<button class="btn btn-2" style="width:auto;padding:6px 11px;font-size:12px" onclick="mesoArchivio('${tipo}',true)">📦 Mesocicli terminati (${fin.length})</button>` : "";
+  const delBtn = cur >= 0 && mc[cur] && !_mesoFinito(mc[cur]) ? `<button class="btn btn-2" style="width:auto;padding:6px 11px;font-size:12px;color:var(--rosso);border-color:rgba(255,107,107,.4)" onclick="${f.del}()">🗑 Cancella Meso ${cur + 1}</button>` : "";
+  return `<div class="tabbar" style="flex-wrap:wrap">${tabs}
+    <button onclick="${f.add}()" title="Nuovo mesociclo vuoto">＋</button>
+    <button onclick="${f.cp}()" title="Nuovo mesociclo copiando l'ultimo">⧉ copia</button></div>
+    ${archBtn || delBtn ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 11px">${archBtn}${delBtn}</div>` : ""}`;
+}
+// tutti i mesocicli sono terminati: niente editor, solo come crearne uno nuovo (e l'archivio)
+function _vistaNessunMesoAttivo(tipo) {
+  return (typeof selettoreProgGruppo === "function" ? selettoreProgGruppo() : "") + _tabMesoHTML(tipo) +
+    `<div class="card" style="border-color:rgba(77,154,255,.4)"><h3 style="margin:0 0 6px">Nessun mesociclo in corso</h3>
+      <p class="et" style="margin:0">Tutti i mesocicli sono <b>terminati</b> (li trovi in «📦 Mesocicli terminati»). Crea il prossimo con <b>＋</b> (vuoto) oppure <b>⧉ copia</b> (copia dell'ultimo).</p></div>` +
+    (typeof _barraSalvaMadre === "function" ? _barraSalvaMadre(tipo) : "");
 }
 
 // PB di riferimento: dall'atleta scelto (in base al profilo) oppure scritto a mano.
@@ -1489,15 +1539,15 @@ function fkDelBlocco(s, i, bi) { const r = _fkRiga(s, i); if (!r || !r.fkBlocchi
 function fkSetBlocco(s, i, bi, campo, val) { const r = _fkRiga(s, i); if (r && r.fkBlocchi && r.fkBlocchi[bi]) { r.fkBlocchi[bi][campo] = val; savePista(); if (campo === "t") disegna(); } }
 function fkSetRip(s, i, val) { const r = _fkRiga(s, i); if (r) { r.fkRip = val; savePista(); } }
 function pistaDelRiga(s, i) { const r = pistaInit().mesocicli[S.pistaMeso].giorni[S.pistaGiorno].settimane[s].righe; if (r.length > 1) r.splice(i, 1); savePista(); disegna(); }
-function pistaAddMeso() { pistaInit().mesocicli.push(mesoVuoto()); S.pistaMeso = pistaInit().mesocicli.length - 1; S.pistaGiorno = 0; savePista(); disegna(); window.scrollTo(0, 0); }
-// nuovo mesociclo = COPIA di quello mostrato (così si costruisce in fretta il blocco successivo). La data d'inizio si azzera.
+function pistaAddMeso() { pistaInit().mesocicli.push(mesoVuoto()); S.pistaMeso = pistaInit().mesocicli.length - 1; S.pistaGiorno = 0; if (S.mesoArch) S.mesoArch.pista = false; savePista(); disegna(); }
+// nuovo mesociclo = COPIA dell'ULTIMO mesociclo (il blocco più recente). La data d'inizio si azzera.
 function pistaCopiaMesoPrec() {
   const p = pistaInit(), mc = p.mesocicli || [];
-  const src = mc[S.pistaMeso] || mc[mc.length - 1];
+  const src = mc[mc.length - 1];
   if (!src) { pistaAddMeso(); return; }
   mc.push(_cloneMesoPerSuccessivo(src));
-  S.pistaMeso = mc.length - 1; S.pistaGiorno = 0;
-  savePista(); disegna(); window.scrollTo(0, 0);
+  S.pistaMeso = mc.length - 1; S.pistaGiorno = 0; if (S.mesoArch) S.mesoArch.pista = false;
+  savePista(); disegna();
 }
 // CANCELLA il mesociclo mostrato — con DOPPIA conferma (per rimediare a mesocicli aggiunti per sbaglio).
 // Ne resta sempre almeno uno (vuoto): così l'editor non resta senza e sei "pronto a iniziare col Meso 1".
@@ -1511,10 +1561,10 @@ function pistaDelMeso() {
   }
   mc.splice(i, 1);
   if (!mc.length) mc.push(mesoVuoto());   // ne resta sempre almeno uno: l'editor non può restare senza mesocicli
-  if (S.pistaMeso >= mc.length) S.pistaMeso = mc.length - 1;
+  S.pistaMeso = _mesoIdxCorrente(mc);   // torna sul mesociclo in corso
   S.pistaGiorno = 0;
   if (typeof _invalidaSeduteGen === "function") _invalidaSeduteGen();
-  savePista(); disegna(); window.scrollTo(0, 0);
+  savePista(); disegna();
 }
 function selMeso(i) { S.pistaMeso = i; S.pistaGiorno = 0; disegna(); }   // cambia mesociclo restando dove sei
 function selGiorno(i) { S.pistaGiorno = i; disegna(); }                  // cambia giorno restando dove sei
@@ -1590,8 +1640,9 @@ const MAX_GIORNI_PROG = 12;
 function tabGiorniPista(m) {
   const n = (m.giorni || []).length;
   const tabs = m.giorni.map((_, i) => `<button class="${i === S.pistaGiorno ? "on" : ""}" onclick="selGiorno(${i})">Giorno ${i + 1}</button>`).join("");
-  const add = n < MAX_GIORNI_PROG ? `<button onclick="pistaAddGiorno()" title="Aggiungi un giorno (massimo ${MAX_GIORNI_PROG})">＋</button>` : "";
-  const del = n > 1 ? `<div style="margin:6px 0 11px"><button class="btn btn-2" style="width:auto;padding:6px 11px;font-size:12px" onclick="pistaDelGiorno(${S.pistaGiorno})">🗑 Rimuovi Giorno ${S.pistaGiorno + 1}</button></div>` : "";
+  const ro = progBloccato();
+  const add = !ro && n < MAX_GIORNI_PROG ? `<button onclick="pistaAddGiorno()" title="Aggiungi un giorno (massimo ${MAX_GIORNI_PROG})">＋</button>` : "";
+  const del = !ro && n > 1 ? `<div style="margin:6px 0 11px"><button class="btn btn-2" style="width:auto;padding:6px 11px;font-size:12px" onclick="pistaDelGiorno(${S.pistaGiorno})">🗑 Rimuovi Giorno ${S.pistaGiorno + 1}</button></div>` : "";
   return `<div class="tabbar" style="flex-wrap:wrap">${tabs}${add}</div>${del}`;
 }
 
@@ -1603,7 +1654,7 @@ function vistaProgrammaPista() {
   if ((S.progGruppo || "vel") === "mezzo" && typeof vistaProgrammaPistaMezzo === "function") return vistaProgrammaPistaMezzo();
   if ((S.progGruppo || "vel") === "lanci" && typeof vistaProgrammaPistaLanci === "function") return vistaProgrammaPistaLanci();
   const p = pistaInit();
-  if (S.pistaMeso >= p.mesocicli.length) S.pistaMeso = 0;
+  if (_mesoNormalizza("pista") < 0) return _vistaNessunMesoAttivo("pista");
   const m = p.mesocicli[S.pistaMeso];
   if (S.pistaGiorno >= m.giorni.length) S.pistaGiorno = 0;   // giorno fuori range (es. dopo aver ridotto i giorni)
   const g = m.giorni[S.pistaGiorno];
@@ -1647,12 +1698,8 @@ function vistaProgrammaPista() {
       <p class="et" style="margin-top:8px">${p.profilo ? (_pbDoppiMadre() ? "Tempi calcolati sui <b>due PB (60 + 100)</b>." : (pb != null ? `Tempi target calcolati sul PB ${pb} s.` : "Manca il PB: scrivilo o scegli un atleta.")) : "Scegli il profilo velocità per calcolare i tempi."}</p>
     </div>`;
 
-  // selettore mesociclo
-  const tabMeso = `<div class="tabbar">${p.mesocicli.map((_, i) =>
-    `<button class="${i === S.pistaMeso ? "on" : ""}" onclick="selMeso(${i})">Meso ${i + 1}</button>`).join("")}
-    <button onclick="pistaAddMeso()" title="Nuovo mesociclo vuoto">＋</button>
-    <button onclick="pistaCopiaMesoPrec()" title="Nuovo mesociclo copiando quello mostrato">⧉ copia</button></div>
-    <div style="margin:6px 0 11px"><button class="btn btn-2" style="width:auto;padding:6px 11px;font-size:12px;color:var(--rosso);border-color:rgba(255,107,107,.4)" onclick="pistaDelMeso()">🗑 Cancella Meso ${S.pistaMeso + 1}</button></div>`;
+  // selettore mesociclo (in corso + prossimi; i terminati nell'archivio)
+  const tabMeso = _tabMesoHTML("pista");
 
   const cicli = pistaCicliPiano();
   const nSett = nSettimaneMeso(m);
@@ -1755,5 +1802,5 @@ function vistaProgrammaPista() {
       <p class="et" style="margin:0 0 8px">Alcuni atleti hanno un <b>programma personale</b> e NON prendono in automatico i mesocicli del madre. Con questo tasto copi <b>il mesociclo mostrato</b> nei loro programmi — <b>scegli tu quali atleti</b> includere — es. un atleta col meso precedente modificato riparte col madre uguale agli altri.</p>
       <button class="btn btn-2" style="width:auto;padding:8px 14px" onclick="pistaEstendiAiPersonali()">📥 Estendi questo mesociclo agli atleti con programma personale</button>
     </div>` : "";
-  return (typeof selettoreProgGruppo === "function" ? selettoreProgGruppo() : "") + (typeof _barraLock === "function" ? _barraLock() : "") + tabMeso + _lk(testa + testaMeso + estendiPersonali + (typeof _cardCopiaMesoDaAtleta === "function" ? _cardCopiaMesoDaAtleta("pista") : "") + tabGiorno + testaGiorno + copiaBtn + settimane) + (typeof _barraSalvaMadre === "function" ? _barraSalvaMadre("pista") : "");
+  return (typeof selettoreProgGruppo === "function" ? selettoreProgGruppo() : "") + (typeof _barraLock === "function" ? _barraLock() : "") + tabMeso + _lk(testa + testaMeso + estendiPersonali + (typeof _cardCopiaMesoDaAtleta === "function" ? _cardCopiaMesoDaAtleta("pista") : "")) + tabGiorno + _lk(testaGiorno + copiaBtn + settimane) + (typeof _barraSalvaMadre === "function" ? _barraSalvaMadre("pista") : "");
 }

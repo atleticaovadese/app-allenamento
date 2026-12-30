@@ -284,7 +284,7 @@ function setLanciMezzo(s, i, val) {
 // ---------- editor CAMPO (Pista lanci) ----------
 function vistaProgrammaPistaLanci() {
   const p = pistaInit();
-  if (S.pistaMeso >= p.mesocicli.length) S.pistaMeso = 0;
+  if (_mesoNormalizza("pista") < 0) return _vistaNessunMesoAttivo("pista");
   const m = p.mesocicli[S.pistaMeso];
   if (S.pistaGiorno >= m.giorni.length) S.pistaGiorno = 0;   // giorno fuori range (es. dopo aver ridotto i giorni)
   const g = m.giorni[S.pistaGiorno];
@@ -304,11 +304,7 @@ function vistaProgrammaPistaLanci() {
       <p class="et" style="margin-top:8px">${kgGara != null ? `Scostamento % calcolato sui <b>${kgGara} kg</b> di gara · over/under entro <b>±10%</b> (regola USATF): pesanti lontano dalla gara, leggeri vicino.` : "Metti il peso dell'attrezzo di gara per vedere lo scostamento % (over/under) di ogni riga."}</p>
     </div>`;
 
-  const tabMeso = `<div class="tabbar">${p.mesocicli.map((_, i) =>
-    `<button class="${i === S.pistaMeso ? "on" : ""}" onclick="selMeso(${i})">Meso ${i + 1}</button>`).join("")}
-    <button onclick="pistaAddMeso()" title="Nuovo mesociclo vuoto">＋</button>
-    <button onclick="pistaCopiaMesoPrec()" title="Nuovo mesociclo copiando quello mostrato">⧉ copia</button></div>
-    <div style="margin:6px 0 11px"><button class="btn btn-2" style="width:auto;padding:6px 11px;font-size:12px;color:var(--rosso);border-color:rgba(255,107,107,.4)" onclick="pistaDelMeso()">🗑 Cancella Meso ${S.pistaMeso + 1}</button></div>`;
+  const tabMeso = _tabMesoHTML("pista");
   const cicli = pistaCicliPiano();
   const nSett = nSettimaneMeso(m);
   const testaMeso = `${typeof _avvisoInizioMeso === "function" ? _avvisoInizioMeso(m) : ""}<div class="card">
@@ -400,7 +396,7 @@ function vistaProgrammaPistaLanci() {
     </div>`;
   }).join("");
 
-  return (typeof selettoreProgGruppo === "function" ? selettoreProgGruppo() : "") + (typeof _barraLock === "function" ? _barraLock() : "") + tabMeso + (typeof _lk === "function" ? _lk(testa + testaMeso + (typeof _cardCopiaMesoDaAtleta === "function" ? _cardCopiaMesoDaAtleta("pista") : "") + tabGiorno + testaGiorno + copiaBtn + settimane) : (testa + testaMeso + (typeof _cardCopiaMesoDaAtleta === "function" ? _cardCopiaMesoDaAtleta("pista") : "") + tabGiorno + testaGiorno + copiaBtn + settimane)) + (typeof _barraSalvaMadre === "function" ? _barraSalvaMadre("pista") : "");
+  return (typeof selettoreProgGruppo === "function" ? selettoreProgGruppo() : "") + (typeof _barraLock === "function" ? _barraLock() : "") + tabMeso + _lk(testa + testaMeso + (typeof _cardCopiaMesoDaAtleta === "function" ? _cardCopiaMesoDaAtleta("pista") : "")) + tabGiorno + _lk(testaGiorno + copiaBtn + settimane) + (typeof _barraSalvaMadre === "function" ? _barraSalvaMadre("pista") : "");
 }
 
 // ---------- generazione seduta lanci per l'atleta (dal madre del gruppo "lanci") ----------

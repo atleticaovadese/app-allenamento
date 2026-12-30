@@ -313,7 +313,7 @@ function toggleMzPistaAvanzato() { S.mzPistaAvanzato = !S.mzPistaAvanzato; diseg
 
 function vistaProgrammaPistaMezzo() {
   const p = pistaInit();
-  if (S.pistaMeso >= p.mesocicli.length) S.pistaMeso = 0;
+  if (_mesoNormalizza("pista") < 0) return _vistaNessunMesoAttivo("pista");
   const m = p.mesocicli[S.pistaMeso];
   if (S.pistaGiorno >= m.giorni.length) S.pistaGiorno = 0;   // giorno fuori range (es. dopo aver ridotto i giorni)
   const g = m.giorni[S.pistaGiorno];
@@ -361,11 +361,7 @@ function vistaProgrammaPistaMezzo() {
       ${S.mzPistaAvanzato ? `<p class="et" style="margin:10px 0 4px">Offset (sec/km) — tara i ritmi.</p><div class="griglia2">${offInputs}</div>` : ""}
     </div>`;
 
-  const tabMeso = `<div class="tabbar">${p.mesocicli.map((_, i) =>
-    `<button class="${i === S.pistaMeso ? "on" : ""}" onclick="selMeso(${i})">Meso ${i + 1}</button>`).join("")}
-    <button onclick="pistaAddMeso()" title="Nuovo mesociclo vuoto">＋</button>
-    <button onclick="pistaCopiaMesoPrec()" title="Nuovo mesociclo copiando quello mostrato">⧉ copia</button></div>
-    <div style="margin:6px 0 11px"><button class="btn btn-2" style="width:auto;padding:6px 11px;font-size:12px;color:var(--rosso);border-color:rgba(255,107,107,.4)" onclick="pistaDelMeso()">🗑 Cancella Meso ${S.pistaMeso + 1}</button></div>`;
+  const tabMeso = _tabMesoHTML("pista");
   const cicli = pistaCicliPiano();
   const nSett = nSettimaneMeso(m);
   const testaMeso = `${typeof _avvisoInizioMeso === "function" ? _avvisoInizioMeso(m) : ""}<div class="card">
@@ -498,7 +494,7 @@ function vistaProgrammaPistaMezzo() {
       <p class="et" style="margin:0 0 8px">Alcuni atleti hanno un <b>programma personale</b> e NON prendono in automatico i mesocicli del madre. Con questo tasto copi <b>il mesociclo mostrato</b> nei loro programmi — <b>scegli tu quali atleti</b> includere.</p>
       <button class="btn btn-2" style="width:auto;padding:8px 14px" onclick="pistaEstendiAiPersonali()">📥 Estendi questo mesociclo agli atleti con programma personale</button>
     </div>` : "";
-  return (typeof selettoreProgGruppo === "function" ? selettoreProgGruppo() : "") + (typeof _barraLock === "function" ? _barraLock() : "") + tabMeso + _lk(testa + testaMeso + estendiPersonali + (typeof _cardCopiaMesoDaAtleta === "function" ? _cardCopiaMesoDaAtleta("pista") : "") + tabGiorno + testaGiorno + copiaBtn + hintSet + settimane) + (typeof _barraSalvaMadre === "function" ? _barraSalvaMadre("pista") : "");
+  return (typeof selettoreProgGruppo === "function" ? selettoreProgGruppo() : "") + (typeof _barraLock === "function" ? _barraLock() : "") + tabMeso + _lk(testa + testaMeso + estendiPersonali + (typeof _cardCopiaMesoDaAtleta === "function" ? _cardCopiaMesoDaAtleta("pista") : "")) + tabGiorno + _lk(testaGiorno + copiaBtn + hintSet + settimane) + (typeof _barraSalvaMadre === "function" ? _barraSalvaMadre("pista") : "");
 }
 
 // ---------- generazione seduta mezzofondo per l'atleta (dal madre del gruppo "mezzo") ----------

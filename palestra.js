@@ -201,15 +201,15 @@ function palSpostaRiga(s, i, dir) {
   const tmp = r[i]; r[i] = r[j]; r[j] = tmp;
   savePalestra(); disegna();
 }
-function palAddMeso() { palestraInit().mesocicli.push(palMesoVuoto()); S.palMeso = palestraInit().mesocicli.length - 1; S.palGiorno = 0; savePalestra(); disegna(); window.scrollTo(0, 0); }
-// nuovo mesociclo = COPIA di quello mostrato (così si costruisce in fretta il blocco successivo). La data d'inizio si azzera.
+function palAddMeso() { palestraInit().mesocicli.push(palMesoVuoto()); S.palMeso = palestraInit().mesocicli.length - 1; S.palGiorno = 0; if (S.mesoArch) S.mesoArch.palestra = false; savePalestra(); disegna(); }
+// nuovo mesociclo = COPIA dell'ULTIMO mesociclo (il blocco più recente). La data d'inizio si azzera.
 function palCopiaMesoPrec() {
   const p = palestraInit(), mc = p.mesocicli || [];
-  const src = mc[S.palMeso] || mc[mc.length - 1];
+  const src = mc[mc.length - 1];
   if (!src) { palAddMeso(); return; }
   mc.push(_cloneMesoPerSuccessivo(src));   // 1ª settimana = ultima di carico del precedente (continuità 3+1/2+1/1+1…)
-  S.palMeso = mc.length - 1; S.palGiorno = 0;
-  savePalestra(); disegna(); window.scrollTo(0, 0);
+  S.palMeso = mc.length - 1; S.palGiorno = 0; if (S.mesoArch) S.mesoArch.palestra = false;
+  savePalestra(); disegna();
 }
 // CANCELLA il mesociclo mostrato — con DOPPIA conferma (per rimediare a mesocicli aggiunti per sbaglio).
 // Ne resta sempre almeno uno (vuoto): così l'editor non resta senza e sei "pronto a iniziare col Meso 1".
@@ -223,10 +223,10 @@ function palDelMeso() {
   }
   mc.splice(i, 1);
   if (!mc.length) mc.push(palMesoVuoto());   // ne resta sempre almeno uno: l'editor non può restare senza mesocicli
-  if (S.palMeso >= mc.length) S.palMeso = mc.length - 1;
+  S.palMeso = _mesoIdxCorrente(mc);   // torna sul mesociclo in corso
   S.palGiorno = 0;
   if (typeof _invalidaSeduteGen === "function") _invalidaSeduteGen();
-  savePalestra(); disegna(); window.scrollTo(0, 0);
+  savePalestra(); disegna();
 }
 function selPalMeso(i) { S.palMeso = i; S.palGiorno = 0; disegna(); }   // cambia mesociclo restando dove sei
 function selPalGiorno(i) { S.palGiorno = i; disegna(); }                // cambia giorno restando dove sei
@@ -249,8 +249,9 @@ function palDelGiorno(i) {
 function tabGiorniPal(m) {
   const n = (m.giorni || []).length;
   const tabs = m.giorni.map((_, i) => `<button class="${i === S.palGiorno ? "on" : ""}" onclick="selPalGiorno(${i})">Giorno ${i + 1}</button>`).join("");
-  const add = n < MAX_GIORNI_PROG ? `<button onclick="palAddGiorno()" title="Aggiungi un giorno (massimo ${MAX_GIORNI_PROG})">＋</button>` : "";
-  const del = n > 1 ? `<div style="margin:6px 0 11px"><button class="btn btn-2" style="width:auto;padding:6px 11px;font-size:12px" onclick="palDelGiorno(${S.palGiorno})">🗑 Rimuovi Giorno ${S.palGiorno + 1}</button></div>` : "";
+  const ro = progBloccato();
+  const add = !ro && n < MAX_GIORNI_PROG ? `<button onclick="palAddGiorno()" title="Aggiungi un giorno (massimo ${MAX_GIORNI_PROG})">＋</button>` : "";
+  const del = !ro && n > 1 ? `<div style="margin:6px 0 11px"><button class="btn btn-2" style="width:auto;padding:6px 11px;font-size:12px" onclick="palDelGiorno(${S.palGiorno})">🗑 Rimuovi Giorno ${S.palGiorno + 1}</button></div>` : "";
   return `<div class="tabbar" style="flex-wrap:wrap">${tabs}${add}</div>${del}`;
 }
 
@@ -361,7 +362,7 @@ function chiudiNotaPal() { chiudiScheda(); disegna(); }
 function vistaProgrammaPalestra() {
   if (S.progAtleta && typeof _gateProgAtleta === "function") { const gate = _gateProgAtleta("palestra"); if (gate) return gate; }
   const p = palestraInit();
-  if (S.palMeso >= p.mesocicli.length) S.palMeso = 0;
+  if (_mesoNormalizza("palestra") < 0) return _vistaNessunMesoAttivo("palestra");
   const m = p.mesocicli[S.palMeso];
   if (S.palGiorno >= m.giorni.length) S.palGiorno = 0;   // giorno fuori range (es. dopo aver ridotto i giorni)
   const g = m.giorni[S.palGiorno];
@@ -392,11 +393,7 @@ function vistaProgrammaPalestra() {
       <p class="et" style="margin-top:8px">${p.atletaRif ? "Serve solo a <b>vedere i pesi</b> di " + (DEMO.atleti.find(x => x.id === p.atletaRif) || {}).nome + " dai suoi massimali. Le righe che scrivi qui restano del <b>madre</b> (tutti). Il peso usa l'<b>ultimo</b> massimale e si ricalibra dopo un test (Analisi → Stima 1RM)." : "Scegli un atleta per <b>vedere</b> i pesi calcolati dai suoi massimali (non cambia a chi è destinato il programma)."}</p>
     </div>`;
 
-  const tabMeso = `<div class="tabbar">${p.mesocicli.map((_, i) =>
-    `<button class="${i === S.palMeso ? "on" : ""}" onclick="selPalMeso(${i})">Meso ${i + 1}</button>`).join("")}
-    <button onclick="palAddMeso()" title="Nuovo mesociclo vuoto">＋</button>
-    <button onclick="palCopiaMesoPrec()" title="Nuovo mesociclo copiando quello mostrato">⧉ copia</button></div>
-    <div style="margin:6px 0 11px"><button class="btn btn-2" style="width:auto;padding:6px 11px;font-size:12px;color:var(--rosso);border-color:rgba(255,107,107,.4)" onclick="palDelMeso()">🗑 Cancella Meso ${S.palMeso + 1}</button></div>`;
+  const tabMeso = _tabMesoHTML("palestra");
 
   const cicli = pistaCicliPiano();
   const nSett = nSettimaneMeso(m);
@@ -510,5 +507,5 @@ function vistaProgrammaPalestra() {
       <p class="et" style="margin:0 0 8px">Alcuni atleti hanno un <b>programma personale</b> e NON prendono in automatico i mesocicli del madre. Con questo tasto copi <b>il mesociclo mostrato</b> nei loro programmi — <b>scegli tu quali atleti</b> includere — es. un atleta col meso precedente modificato riparte col madre uguale agli altri.</p>
       <button class="btn btn-2" style="width:auto;padding:8px 14px" onclick="palEstendiAiPersonali()">📥 Estendi questo mesociclo agli atleti con programma personale</button>
     </div>` : "";
-  return (typeof selettoreProgGruppo === "function" ? selettoreProgGruppo() : "") + (typeof _barraLock === "function" ? _barraLock() : "") + tabMeso + _lk(testa + testaMeso + estendiPersonali + (typeof _cardCopiaMesoDaAtleta === "function" ? _cardCopiaMesoDaAtleta("palestra") : "") + tabGiorno + testaGiorno + copiaBtn + settimane + dlPal) + (typeof _barraSalvaMadre === "function" ? _barraSalvaMadre("palestra") : "");
+  return (typeof selettoreProgGruppo === "function" ? selettoreProgGruppo() : "") + (typeof _barraLock === "function" ? _barraLock() : "") + tabMeso + _lk(testa + testaMeso + estendiPersonali + (typeof _cardCopiaMesoDaAtleta === "function" ? _cardCopiaMesoDaAtleta("palestra") : "")) + tabGiorno + _lk(testaGiorno + copiaBtn + settimane + dlPal) + (typeof _barraSalvaMadre === "function" ? _barraSalvaMadre("palestra") : "");
 }

@@ -461,7 +461,9 @@ function copiaMesoDaAtletaFai(tipo, aid, mi) {
   if (!src) { _estendiChiudi(); return; }
   const dest = pal ? palestraInit() : pistaInit();
   if (!dest || !Array.isArray(dest.mesocicli)) { _estendiChiudi(); return; }
-  dest.mesocicli.push(JSON.parse(JSON.stringify(src)));
+  const copia = JSON.parse(JSON.stringify(src));
+  if (typeof _mesoFinito === "function" && _mesoFinito(copia)) copia.inizio = "";   // già finito: senza data, altrimenti andrebbe subito tra i terminati (sola lettura)
+  dest.mesocicli.push(copia);
   const nuovo = dest.mesocicli.length - 1;
   if (pal) { S.palMeso = nuovo; S.palGiorno = 0; } else { S.pistaMeso = nuovo; S.pistaGiorno = 0; }
   _estendiChiudi();

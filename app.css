@@ -298,6 +298,10 @@ select{padding:11px 12px;border:1px solid var(--line2);border-radius:var(--r);ba
 .pista-w select,.pista-w input{font-size:12px;padding:6px;width:auto}
 /* barra a schede (mesociclo / giorno) */
 .tabbar{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;margin-bottom:11px}
+/* mesociclo terminato (archivio): si legge bene ma non si modifica */
+.ro-meso input:disabled,.ro-meso select:disabled,.ro-meso textarea:disabled{opacity:1;color:var(--txt);-webkit-text-fill-color:var(--txt);cursor:default}
+.ro-meso button:disabled{opacity:.55;cursor:default}
+.ro-meso [onclick]:not(button){pointer-events:none}
 .tabbar button{flex:none;background:var(--card2);border:1px solid var(--line2);color:var(--txt2);
   border-radius:var(--r);padding:8px 13px;font-size:13px}
 .tabbar button.on{background:var(--blu-pieno);border-color:var(--blu-pieno);color:#fff;font-weight:600}
