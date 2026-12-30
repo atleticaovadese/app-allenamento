@@ -1520,7 +1520,7 @@ function selMeso(i) { S.pistaMeso = i; S.pistaGiorno = 0; disegna(); }   // camb
 function selGiorno(i) { S.pistaGiorno = i; disegna(); }                  // cambia giorno restando dove sei
 function pistaAddGiorno() {
   const m = pistaInit().mesocicli[S.pistaMeso];
-  if ((m.giorni || []).length >= 5) return;              // massimo 5 giorni a settimana
+  if ((m.giorni || []).length >= MAX_GIORNI_PROG) return;   // massimo 12 giorni (anche doppie sedute nello stesso giorno)
   m.giorni.push(giornoVuoto());
   S.pistaGiorno = m.giorni.length - 1;
   savePista(); disegna(); window.scrollTo(0, 0);
@@ -1585,12 +1585,14 @@ function _selGiornoSett(giorni, idx, fn) {
     <div style="display:flex;justify-content:center;gap:5px;margin-top:8px">${GG_SETT_BTN.map(btn).join("")}</div>
     <p class="et" style="text-align:center;margin:6px 0 0">${nome ? `Il <b>Giorno ${idx + 1}</b> si fa di <b>${nome}</b>` : `Scegli in che giorno si fa il <b>Giorno ${idx + 1}</b>`}</p>`;
 }
+// quanti giorni può avere un mesociclo (pista e palestra): 12 → anche 7 giorni o doppie sedute
+const MAX_GIORNI_PROG = 12;
 function tabGiorniPista(m) {
   const n = (m.giorni || []).length;
   const tabs = m.giorni.map((_, i) => `<button class="${i === S.pistaGiorno ? "on" : ""}" onclick="selGiorno(${i})">Giorno ${i + 1}</button>`).join("");
-  const add = n < 5 ? `<button onclick="pistaAddGiorno()" title="Aggiungi un giorno">＋</button>` : "";
+  const add = n < MAX_GIORNI_PROG ? `<button onclick="pistaAddGiorno()" title="Aggiungi un giorno (massimo ${MAX_GIORNI_PROG})">＋</button>` : "";
   const del = n > 1 ? `<div style="margin:6px 0 11px"><button class="btn btn-2" style="width:auto;padding:6px 11px;font-size:12px" onclick="pistaDelGiorno(${S.pistaGiorno})">🗑 Rimuovi Giorno ${S.pistaGiorno + 1}</button></div>` : "";
-  return `<div class="tabbar">${tabs}${add}</div>${del}`;
+  return `<div class="tabbar" style="flex-wrap:wrap">${tabs}${add}</div>${del}`;
 }
 
 // ---------- vista ----------

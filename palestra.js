@@ -232,7 +232,7 @@ function selPalMeso(i) { S.palMeso = i; S.palGiorno = 0; disegna(); }   // cambi
 function selPalGiorno(i) { S.palGiorno = i; disegna(); }                // cambia giorno restando dove sei
 function palAddGiorno() {
   const m = palestraInit().mesocicli[S.palMeso];
-  if ((m.giorni || []).length >= 5) return;              // massimo 5 giorni a settimana
+  if ((m.giorni || []).length >= MAX_GIORNI_PROG) return;   // massimo 12 giorni (anche doppie sedute nello stesso giorno)
   m.giorni.push(palGiornoVuoto());
   S.palGiorno = m.giorni.length - 1;
   savePalestra(); disegna(); window.scrollTo(0, 0);
@@ -245,13 +245,13 @@ function palDelGiorno(i) {
   if (S.palGiorno >= m.giorni.length) S.palGiorno = m.giorni.length - 1;
   savePalestra(); disegna(); window.scrollTo(0, 0);
 }
-// tab dei giorni palestra: pulsanti + «＋» (fino a 5) + rimuovi il giorno corrente
+// tab dei giorni palestra: pulsanti + «＋» (fino a 12) + rimuovi il giorno corrente
 function tabGiorniPal(m) {
   const n = (m.giorni || []).length;
   const tabs = m.giorni.map((_, i) => `<button class="${i === S.palGiorno ? "on" : ""}" onclick="selPalGiorno(${i})">Giorno ${i + 1}</button>`).join("");
-  const add = n < 5 ? `<button onclick="palAddGiorno()" title="Aggiungi un giorno">＋</button>` : "";
+  const add = n < MAX_GIORNI_PROG ? `<button onclick="palAddGiorno()" title="Aggiungi un giorno (massimo ${MAX_GIORNI_PROG})">＋</button>` : "";
   const del = n > 1 ? `<div style="margin:6px 0 11px"><button class="btn btn-2" style="width:auto;padding:6px 11px;font-size:12px" onclick="palDelGiorno(${S.palGiorno})">🗑 Rimuovi Giorno ${S.palGiorno + 1}</button></div>` : "";
-  return `<div class="tabbar">${tabs}${add}</div>${del}`;
+  return `<div class="tabbar" style="flex-wrap:wrap">${tabs}${add}</div>${del}`;
 }
 
 function setPalMesoDaPiano(idx) {
